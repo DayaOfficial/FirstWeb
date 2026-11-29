@@ -1,0 +1,26 @@
+# ═══════════════════════════════════════════════════════
+# DayaMart Reverse Proxy - .htaccess
+# 
+# Semua request diarahkan ke index.php (proxy ke Vercel)
+# Upload file ini ke public_html/ di cPanel WarnaHost
+# ═══════════════════════════════════════════════════════
+
+RewriteEngine On
+
+# Force HTTPS
+RewriteCond %{HTTPS} off
+RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [R=301,L]
+
+# Jangan proxy file .htaccess sendiri
+RewriteRule ^\.htaccess$ - [F,L]
+
+# ACME challenge (SSL) — serve langsung, jangan proxy
+RewriteRule ^\.well-known/ - [L]
+
+# Semua request lainnya → index.php (reverse proxy)
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(.*)$ index.php [QSA,L]
+
+# Request ke root juga → index.php
+DirectoryIndex index.php

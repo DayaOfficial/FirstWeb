@@ -66,6 +66,12 @@ export async function POST(req: Request) {
 
   const { error } = await sb
     .from('orders')
+    .update({
+      payment_status: 'paid',
+      paid_at: new Date().toISOString(),
+      payment_method: 'test_mode',
+      updated_at: new Date().toISOString(),
+    })
     .update(updateData)
     .eq('id', orderId);
 
