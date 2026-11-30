@@ -1,16 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ShieldCheck, Loader2, Wallet, RefreshCw, ExternalLink } from 'lucide-react';
+import { ShieldCheck, Loader2, ExternalLink } from 'lucide-react';
 import { formatRupiah } from '@/lib/utils';
 import { createClient } from '@/lib/supabase/client';
 
 export default function NokosOwnerPage() {
   const supabase = createClient();
   const [loading, setLoading] = useState(true);
-  const [balance, setBalance] = useState<number | null>(null);
-  const [balanceLoading, setBalanceLoading] = useState(false);
-  const [balanceError, setBalanceError] = useState('');
   const [orders, setOrders] = useState<any[]>([]);
 
   useEffect(() => {
@@ -25,18 +22,6 @@ export default function NokosOwnerPage() {
       setLoading(false);
     })();
   }, []);
-
-  async function fetchBalance() {
-    setBalanceLoading(true);
-    setBalanceError('');
-    try {
-      const res = await fetch('/api/nokos/balance');
-      const json = await res.json();
-      if (json.ok) setBalance(json.data.balance);
-      else setBalanceError(json.error || 'Gagal');
-    } catch { setBalanceError('Network error'); }
-    setBalanceLoading(false);
-  }
 
   if (loading) {
     return (
@@ -53,37 +38,20 @@ export default function NokosOwnerPage() {
           <h2 className="text-2xl lg:text-3xl font-bold text-on-surface tracking-tight font-[family-name:var(--font-heading)] flex items-center gap-3">
             <ShieldCheck size={28} className="text-primary" /> Nokos
           </h2>
-          <p className="text-sm text-on-surface-variant mt-1">Monitor saldo dan riwayat order SMSCode.gg</p>
+          <p className="text-sm text-on-surface-variant mt-1">Riwayat order SMSCode.gg</p>
         </div>
-        <a href="/panel/x7k9m2-daya-owner/pengaturan" className="text-xs text-primary font-semibold flex items-center gap-1 hover:underline">
-          <ExternalLink size={14} /> Konfigurasi API di Pengaturan
-        </a>
+        <div className="flex gap-3">
+          <a href="/panel/x7k9m2-daya-owner/api" className="text-xs text-primary font-semibold flex items-center gap-1 hover:underline">
+            <ExternalLink size={14} /> Konfigurasi API
+          </a>
+          <a href="/panel/x7k9m2-daya-owner/saldo" className="text-xs text-primary font-semibold flex items-center gap-1 hover:underline">
+            <ExternalLink size={14} /> Cek Saldo
+          </a>
+        </div>
       </div>
 
-      {/* Balance */}
-      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-soft p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-on-surface flex items-center gap-2">
-            <Wallet size={20} className="text-primary" /> Saldo SMSCode
-          </h3>
-          <button onClick={fetchBalance} disabled={balanceLoading}
-            className="px-4 py-2 rounded-full bg-primary/10 text-primary text-sm font-semibold flex items-center gap-2 hover:bg-primary/20 transition-colors disabled:opacity-50">
-            {balanceLoading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-            Cek Saldo
-          </button>
-        </div>
-        {balance !== null && (
-          <p className="text-3xl font-extrabold text-primary font-[family-name:var(--font-heading)]">
-            {formatRupiah(balance)}
-          </p>
-        )}
-        {balanceError && <p className="text-sm text-error">{balanceError}</p>}
-        {balance === null && !balanceError && (
-          <p className="text-sm text-on-surface-variant">Klik &quot;Cek Saldo&quot; untuk melihat saldo akun SMSCode.gg</p>
-        )}
-        <p className="text-xs text-on-surface-variant mt-3">
-          Webhook URL: <code className="bg-surface-container-high px-1.5 py-0.5 rounded text-xs">https://dayamartofficial.my.id/api/nokos/webhook</code>
-        </p>
+      <div className="text-xs text-on-surface-variant bg-surface-container-low rounded-lg px-4 py-2.5 border border-outline-variant/20">
+        Webhook URL: <code className="bg-surface-container-high px-1.5 py-0.5 rounded text-xs">https://dayamartofficial.my.id/api/nokos/webhook</code>
       </div>
 
       {/* Orders */}

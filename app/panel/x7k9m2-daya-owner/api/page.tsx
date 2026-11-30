@@ -76,6 +76,26 @@ const PROVIDERS: ProviderDef[] = [
       { key: 'qrisId', label: 'QRIS ID', type: 'text', placeholder: 'ID QRIS dari menu Daftar QRIS', helper: 'Ambil dari API /api/app/qris atau dashboard NPay' },
     ],
   },
+  {
+    id: 'smscode',
+    name: 'SMSCode.gg',
+    desc: 'Nomor Virtual (Nokos)',
+    badge: 'SC',
+    bgColor: 'bg-purple-100',
+    textColor: 'text-purple-600',
+    settingsMap: {
+      token: 'smscode_token',
+      webhookSecret: 'smscode_webhook_secret',
+      markupPct: 'nokos_markup_pct',
+      markupFlat: 'nokos_markup_flat',
+    },
+    fields: [
+      { key: 'token', label: 'API Token', type: 'password', placeholder: 'Bearer token dari dashboard SMSCode.gg', helper: 'Dapatkan di smscode.gg → Account Settings' },
+      { key: 'webhookSecret', label: 'Webhook Secret', type: 'password', placeholder: 'Secret dari SMSCode dashboard → Webhook' },
+      { key: 'markupPct', label: 'Markup Persentase (%)', type: 'text', placeholder: '0', helper: 'Contoh: 20 = harga modal + 20%' },
+      { key: 'markupFlat', label: 'Markup Flat (Rp)', type: 'text', placeholder: '0', helper: 'Ditambahkan setelah persentase. Contoh: 2000 = + Rp2.000' },
+    ],
+  },
 ];
 
 export default function OwnerApiPage() {
@@ -92,6 +112,7 @@ export default function OwnerApiPage() {
     digiflazz: { username: '', apiKey: '', nomorTujuan: '', kodeProduk: '' },
     sprintpedia: { apiKey: '', secretKey: '' },
     npay: { licenseKey: '', webhookSecret: '', qrisId: '' },
+    smscode: { token: '', webhookSecret: '', markupPct: '', markupFlat: '' },
   });
 
   // Test Digiflazz connection
@@ -144,6 +165,24 @@ export default function OwnerApiPage() {
       }
     } catch {
       setTestResult({ provider: 'npay', msg: '❌ Kesalahan jaringan', ok: false });
+    }
+    setTesting(null);
+  };
+
+  // Test SMSCode connection
+  const handleTestSmscode = async () => {
+    setTesting('smscode');
+    setTestResult(null);
+    try {
+      const res = await fetch('/api/nokos/balance');
+      const data = await res.json();
+      if (data.ok) {
+        setTestResult({ provider: 'smscode', msg: `✅ Terhubung! Saldo: Rp ${Number(data.data.balance).toLocaleString('id-ID')}`, ok: true });
+      } else {
+        setTestResult({ provider: 'smscode', msg: `❌ ${data.error || 'Gagal koneksi'}`, ok: false });
+      }
+    } catch {
+      setTestResult({ provider: 'smscode', msg: '❌ Kesalahan jaringan', ok: false });
     }
     setTesting(null);
   };
@@ -248,6 +287,7 @@ export default function OwnerApiPage() {
     if (!c) return false;
     // NPay pakai licenseKey, bukan apiKey
     if (providerId === 'npay') return !!(c.licenseKey && c.licenseKey.length > 0);
+    if (providerId === 'smscode') return !!(c.token && c.token.length > 0);
     return !!(c.apiKey && c.apiKey.length > 0);
   };
 
@@ -410,6 +450,16 @@ export default function OwnerApiPage() {
                           className="px-4 py-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 text-sm font-semibold hover:bg-amber-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
                         >
                           {testing === 'npay' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                          Uji
+                        </button>
+                      )}
+                      {p.id === 'smscode' && connected && (
+                        <button
+                          onClick={handleTestSmscode}
+                          disabled={testing === 'smscode'}
+                          className="px-4 py-2.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-700 text-sm font-semibold hover:bg-purple-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          {testing === 'smscode' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
                           Uji
                         </button>
                       )}

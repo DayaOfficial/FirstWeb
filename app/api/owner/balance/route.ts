@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazzBalance, getSprintPediaBalance } from '@/lib/providers/balance';
+import { getBalance as getSmsCodeBalance } from '@/lib/smscode';
 import { NextResponse } from 'next/server';
 
 export async function GET(req: Request) {
@@ -52,6 +53,23 @@ export async function GET(req: Request) {
       raw_response: 'raw' in j ? j.raw : null,
       error: 'error' in j ? j.error : null,
     });
+  }
+
+  if (!provider || provider === 'smscode') {
+    try {
+      const sms = await getSmsCodeBalance();
+      const result = { provider: 'smscode' as const, balance: sms.balance, currency: sms.currency };
+      results.push(result);
+      await serviceSupabase.from('provider_balances').insert({
+        provider: 'smscode',
+        balance: sms.balance,
+        currency: sms.currency,
+        raw_response: null,
+        error: null,
+      });
+    } catch (err: any) {
+      results.push({ provider: 'smscode', balance: 0, currency: 'IDR', error: err.message || 'Gagal koneksi' });
+    }
   }
 
   return NextResponse.json({ balances: results });

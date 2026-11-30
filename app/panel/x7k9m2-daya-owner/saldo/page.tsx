@@ -8,7 +8,7 @@ import {
 import { formatRupiah } from '@/lib/utils';
 
 interface BalanceData {
-  provider: 'digiflazz' | 'sprintpedia';
+  provider: 'digiflazz' | 'sprintpedia' | 'smscode';
   balance: number;
   currency: string;
   error?: string;
@@ -16,12 +16,14 @@ interface BalanceData {
 
 const MIN_THRESHOLDS: Record<string, number> = {
   digiflazz: 100000,
-  sprintpedia: 0, // SprintPedia shows service count, not monetary balance
+  sprintpedia: 0,
+  smscode: 50000,
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
   digiflazz: 'Digiflazz',
   sprintpedia: 'SprintPedia',
+  smscode: 'SMSCode.gg',
 };
 
 export default function SaldoProviderPage() {
@@ -88,7 +90,7 @@ export default function SaldoProviderPage() {
             Saldo Provider
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Pantau saldo deposit Digiflazz & koneksi SprintPedia secara real-time
+            Pantau saldo deposit Digiflazz, SprintPedia & SMSCode.gg secara real-time
           </p>
         </div>
         <button
@@ -136,9 +138,9 @@ export default function SaldoProviderPage() {
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
                     <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold ${
-                      b.provider === 'digiflazz' ? 'bg-blue-600' : 'bg-emerald-600'
+                      b.provider === 'digiflazz' ? 'bg-blue-600' : b.provider === 'smscode' ? 'bg-purple-600' : 'bg-emerald-600'
                     }`}>
-                      {b.provider === 'digiflazz' ? 'DF' : 'SP'}
+                      {b.provider === 'digiflazz' ? 'DF' : b.provider === 'smscode' ? 'SC' : 'SP'}
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-on-surface">
