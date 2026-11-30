@@ -11,12 +11,24 @@ export async function POST(
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, meta')
+    .select('id, meta, created_at')
     .eq('id', id)
     .single();
 
   if (!order?.meta?.smscode_order_id) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  // Enforce 2 minute minimum before cancel
+  const obtainedAt = order.meta.smscode_number_obtained_at || order.created_at;
+  const elapsed = Date.now() - new Date(obtainedAt).getTime();
+  const MIN_WAIT = 2 * 60 * 1000; // 2 minutes
+  if (elapsed < MIN_WAIT) {
+    const remaining = Math.ceil((MIN_WAIT - elapsed) / 1000);
+    return NextResponse.json({
+      error: `Tunggu ${remaining} detik lagi sebelum bisa membatalkan`,
+      wait_seconds: remaining,
+    }, { status: 429 });
   }
 
   try {

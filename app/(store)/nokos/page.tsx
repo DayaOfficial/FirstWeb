@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   ChevronRight, ShieldCheck, Package, Copy, Search,
-  CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound, Signal,
+  CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound, Signal, Repeat2,
 } from 'lucide-react';
 import { formatRupiah } from '@/lib/utils';
 import { getServiceLogoUrl, stringToColor } from '@/lib/service-logos';
@@ -71,6 +71,9 @@ function NokosPage() {
   const [finishing, setFinishing] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [showNumberStep, setShowNumberStep] = useState(false);
+  const [changingNumber, setChangingNumber] = useState(false);
+  const [numberObtainedAt, setNumberObtainedAt] = useState<number>(0);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
 
   /* ── Restore from session ── */
   useEffect(() => {
@@ -104,6 +107,22 @@ function NokosPage() {
       }));
     } catch { /* ignore */ }
   }, [paymentData, selectedService, selectedCountry, selectedProduct, phoneNumber, otpCode, smsStatus]);
+
+  /* ── 2-minute cooldown timer ── */
+  const COOLDOWN_MS = 2 * 60 * 1000;
+  useEffect(() => {
+    if (!numberObtainedAt || numberObtainedAt === 0) { setCooldownLeft(0); return; }
+    const tick = () => {
+      const elapsed = Date.now() - numberObtainedAt;
+      const left = Math.max(0, Math.ceil((COOLDOWN_MS - elapsed) / 1000));
+      setCooldownLeft(left);
+      if (left <= 0) return true;
+      return false;
+    };
+    if (tick()) return;
+    const iv = setInterval(() => { if (tick()) clearInterval(iv); }, 1000);
+    return () => clearInterval(iv);
+  }, [numberObtainedAt]);
 
   /* ── Resume from ?resume=ORDER_ID (from riwayat transaksi) ── */
   const [resuming, setResuming] = useState(false);
@@ -143,6 +162,9 @@ function NokosPage() {
           setOtpCode(json.otp_code || '');
           setSmsStatus(json.status || 'ACTIVE');
           setShowNumberStep(true);
+          if (json.number_obtained_at) {
+            setNumberObtainedAt(new Date(json.number_obtained_at).getTime());
+          }
           if (!json.otp_code && json.status !== 'COMPLETED' && json.status !== 'CANCELED' && json.status !== 'EXPIRED') {
             setPollingActive(true);
           }
@@ -292,6 +314,7 @@ function NokosPage() {
       if (json.ok && json.phone_number) {
         setPhoneNumber(json.phone_number);
         setSmsStatus(json.status || 'ACTIVE');
+        setNumberObtainedAt(Date.now());
         setShowPayment(false);
         setShowNumberStep(true);
         setPollingActive(true);
@@ -351,15 +374,52 @@ function NokosPage() {
   };
   const handleCancel = async () => {
     if (!paymentData?.orderId || canceling) return;
-    if (!confirm('Batalkan pesanan? Nomor akan dilepas.')) return;
+    if (cooldownLeft > 0) {
+      alert(`Tunggu ${cooldownLeft} detik lagi sebelum bisa membatalkan.`);
+      return;
+    }
+    if (!confirm('Batalkan pesanan? Nomor akan dilepas dan saldo SMSCode dikembalikan.')) return;
     setCanceling(true);
     try {
-      await fetch(`/api/nokos/order/${paymentData.orderId}/cancel`, { method: 'POST' });
-      setSmsStatus('CANCELED');
-      setPollingActive(false);
-      sessionStorage.removeItem('daya_pending_nokos');
+      const res = await fetch(`/api/nokos/order/${paymentData.orderId}/cancel`, { method: 'POST' });
+      const json = await res.json();
+      if (json.wait_seconds) {
+        alert(`Tunggu ${json.wait_seconds} detik lagi sebelum bisa membatalkan.`);
+      } else {
+        setSmsStatus('CANCELED');
+        setPollingActive(false);
+        sessionStorage.removeItem('daya_pending_nokos');
+      }
     } catch { /* */ }
     setCanceling(false);
+  };
+  const handleChangeNumber = async () => {
+    if (!paymentData?.orderId || changingNumber) return;
+    if (cooldownLeft > 0) {
+      alert(`Tunggu ${cooldownLeft} detik lagi sebelum bisa ganti nomor.`);
+      return;
+    }
+    if (!confirm('Ganti nomor? Nomor saat ini akan di-cancel dan diganti nomor baru.')) return;
+    setChangingNumber(true);
+    try {
+      const res = await fetch(`/api/nokos/order/${paymentData.orderId}/change`, { method: 'POST' });
+      const json = await res.json();
+      if (json.wait_seconds) {
+        alert(`Tunggu ${json.wait_seconds} detik lagi sebelum bisa ganti nomor.`);
+      } else if (json.ok && json.phone_number) {
+        setPhoneNumber(json.phone_number);
+        setOtpCode('');
+        setSmsStatus(json.status || 'ACTIVE');
+        setNumberObtainedAt(Date.now());
+        setPollingActive(true);
+        persist({ step: 'number', phoneNumber: json.phone_number, otpCode: '', smsStatus: json.status || 'ACTIVE' });
+      } else {
+        alert(json.error || 'Gagal ganti nomor. Coba lagi.');
+      }
+    } catch {
+      alert('Gagal: Kesalahan jaringan.');
+    }
+    setChangingNumber(false);
   };
   const copyText = (text: string, type: 'phone' | 'otp') => {
     navigator.clipboard.writeText(text);
@@ -481,16 +541,35 @@ function NokosPage() {
                 </button>
               )}
               {!otpCode && (
-                <button onClick={handleResend} disabled={resending}
-                  className="w-full py-3 rounded-full border-2 border-primary text-primary font-semibold text-sm hover:bg-primary/5 transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
-                  {resending ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-                  Minta Kirim Ulang SMS
-                </button>
+                <>
+                  <button onClick={handleResend} disabled={resending}
+                    className="w-full py-3 rounded-full border-2 border-primary text-primary font-semibold text-sm hover:bg-primary/5 transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
+                    {resending ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+                    Minta Kirim Ulang SMS
+                  </button>
+                  <button onClick={handleChangeNumber} disabled={changingNumber || cooldownLeft > 0}
+                    className="w-full py-2.5 rounded-full border-2 border-amber-500 text-amber-600 font-semibold text-sm hover:bg-amber-50 transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
+                    {changingNumber ? <Loader2 size={16} className="animate-spin" /> : <Repeat2 size={16} />}
+                    {cooldownLeft > 0
+                      ? `Ganti Nomor (tunggu ${Math.floor(cooldownLeft / 60)}:${(cooldownLeft % 60).toString().padStart(2, '0')})`
+                      : 'Ganti Nomor'}
+                  </button>
+                </>
               )}
-              <button onClick={handleCancel} disabled={canceling}
+
+              {/* Cooldown info */}
+              {cooldownLeft > 0 && (
+                <p className="text-xs text-on-surface-variant text-center">
+                  ⏱ Ganti nomor & batalkan tersedia dalam {Math.floor(cooldownLeft / 60)}:{(cooldownLeft % 60).toString().padStart(2, '0')}
+                </p>
+              )}
+
+              <button onClick={handleCancel} disabled={canceling || cooldownLeft > 0}
                 className="w-full py-2.5 rounded-full border border-outline-variant text-on-surface-variant font-semibold text-sm hover:border-error hover:text-error transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
                 {canceling ? <Loader2 size={16} className="animate-spin" /> : <XCircle size={16} />}
-                Batalkan Pesanan
+                {cooldownLeft > 0
+                  ? `Batalkan (tunggu ${Math.floor(cooldownLeft / 60)}:${(cooldownLeft % 60).toString().padStart(2, '0')})`
+                  : 'Batalkan Pesanan'}
               </button>
             </div>
           )}

@@ -67,6 +67,8 @@ export async function GET(
       expires_at: smsOrder.expires_at,
       can_cancel: smsOrder.status === 'ACTIVE',
       can_finish: smsOrder.status === 'OTP_RECEIVED',
+      number_obtained_at: order.meta?.smscode_number_obtained_at || null,
+      change_count: order.meta?.change_count || 0,
     });
   } catch (err) {
     if (err instanceof SmsCodeError) {

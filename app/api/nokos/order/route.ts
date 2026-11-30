@@ -88,7 +88,9 @@ export async function POST(req: Request) {
           smscode_status: smsOrder.status,
           smscode_amount: smsOrder.amount,
           smscode_product_id: smsOrder.product_id,
+          smscode_catalog_product_id: catalog_product_id || product_id,
           smscode_expires_at: smsOrder.expires_at,
+          smscode_number_obtained_at: new Date().toISOString(),
         },
         updated_at: new Date().toISOString(),
       }).eq('id', order.id);
