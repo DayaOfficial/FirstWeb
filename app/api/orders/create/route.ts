@@ -66,6 +66,11 @@ export async function POST(req: Request) {
     module = 'sprintpedia';
   }
 
+  // Nokos orders via SMSCode.gg
+  if (body.module_hint === 'nokos') {
+    module = 'nokos';
+  }
+
   // Buat order
   const expiresAt = new Date();
   expiresAt.setMinutes(expiresAt.getMinutes() + 15); // 15 menit untuk bayar

@@ -63,8 +63,12 @@ export async function GET(req: NextRequest) {
           };
 
           // Produk manual langsung success
-          if (order.module === 'manual_app' || order.module === 'nokos' || order.module === 'manual') {
+          if (order.module === 'manual_app' || order.module === 'manual') {
             updateData.process_status = 'success';
+          }
+          // Nokos: set processing — SMSCode order dibuat oleh frontend
+          if (order.module === 'nokos') {
+            updateData.process_status = 'processing';
           }
 
           await sb.from('orders').update(updateData).eq('id', order.id);

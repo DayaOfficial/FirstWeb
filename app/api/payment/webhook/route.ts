@@ -113,10 +113,14 @@ export async function POST(req: Request) {
     updated_at: new Date().toISOString(),
   };
 
-  // Untuk produk manual (nokos, app_premium, manual_app), langsung set process_status = success
-  // karena tidak ada proses otomatis — owner akan memproses secara manual setelah melihat pesanan
-  if (order.module === 'manual_app' || order.module === 'nokos' || order.module === 'manual') {
+  // Untuk produk manual (app_premium, manual_app), langsung set process_status = success
+  if (order.module === 'manual_app' || order.module === 'manual') {
     updateData.process_status = 'success';
+  }
+
+  // Nokos: set processing — SMSCode order akan dibuat oleh frontend setelah payment confirmed
+  if (order.module === 'nokos') {
+    updateData.process_status = 'processing';
   }
 
   const { error: updateErr } = await sb

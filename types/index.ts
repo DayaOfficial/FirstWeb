@@ -2,7 +2,7 @@ export interface Product {
   id: string;
   name: string;
   category: string;
-  module: 'digiflazz' | 'sprintpedia' | 'manual_robux' | 'manual_nokos' | 'manual_app';
+  module: 'digiflazz' | 'sprintpedia' | 'nokos' | 'manual_robux' | 'manual_nokos' | 'manual_app';
   providerCode?: string;
   priceModal: number;
   priceSell: number;
@@ -87,26 +87,36 @@ export interface GameItem {
   badge?: string;
 }
 
-/* ─── Nokos Types (Revisi 1) ─── */
-export interface NokosApp {
-  id: string;
+/* ─── Nokos Types (Revisi 2 — SMSCode.gg API) ─── */
+export interface SmsCodeService {
+  id: number;
+  code: string;
   name: string;
-  logoUrl: string;           // base64 or path
-  description?: string;
-  isActive: boolean;
-  sortOrder: number;
+  active: boolean;
 }
 
-export interface NokosCountry {
-  id: string;
-  appId: string;
-  countryCode: string;       // 'ID', 'US', 'GB', etc
-  countryName: string;
-  flagEmoji: string;         // '🇮🇩', '🇺🇸', etc
+export interface SmsCodeCountry {
+  id: number;
+  code: string;
+  name: string;
+  dial_code: string;
+  emoji: string;
+  active: boolean;
+}
+
+export interface SmsCodeProduct {
+  id: number;
+  name: string;
+  country_id: number;
+  platform_id: number;
+  catalog_product_id: number;
+  operator_id: number | null;
+  operator_name: string | null;
+  available: number;
   price: number;
-  stock: number;
-  description?: string;
-  isActive: boolean;
+  sell_price: number;
+  cost_price: number;
+  active: boolean;
 }
 
 /* ─── FAQ & Contact Types (Revisi 4) ─── */
