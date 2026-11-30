@@ -527,7 +527,6 @@ export default function NokosPage() {
                 <button key={c.id} onClick={() => selectCountry(c)}
                   className={`${chipBase} ${selectedCountry?.id === c.id ? chipActive : chipDefault}`}>
                   <span className="text-base leading-none">{c.emoji}</span>
-                  <span className="font-bold">{c.code}</span>
                   {c.name}
                 </button>
               ))}
