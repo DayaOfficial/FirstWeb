@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     function applyMarkup(price: number): number {
       let final = price;
       if (markupPct > 0) final = Math.ceil(final * (1 + markupPct / 100));
-      if (markupFlat > 0) final += markupFlat;
+      final += markupFlat;
       return final;
     }
 

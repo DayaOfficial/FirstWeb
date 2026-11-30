@@ -7,6 +7,7 @@ import {
   CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound, Signal,
 } from 'lucide-react';
 import { formatRupiah } from '@/lib/utils';
+import { getServiceLogoUrl, stringToColor } from '@/lib/service-logos';
 import PaymentStep from '@/components/checkout/payment-step';
 
 interface CatalogService { id: number; code: string; name: string; active: boolean }
@@ -479,12 +480,25 @@ export default function NokosPage() {
           <div className="flex items-center justify-center py-8"><Loader2 size={24} className="animate-spin text-primary" /></div>
         ) : (
           <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
-            {filteredServices.map(svc => (
-              <button key={svc.id} onClick={() => selectService(svc)}
-                className={`${chipBase} ${selectedService?.id === svc.id ? chipActive : chipDefault}`}>
-                {svc.name}
-              </button>
-            ))}
+            {filteredServices.map(svc => {
+              const logoUrl = getServiceLogoUrl(svc.code, svc.name);
+              return (
+                <button key={svc.id} onClick={() => selectService(svc)}
+                  className={`${chipBase} ${selectedService?.id === svc.id ? chipActive : chipDefault}`}>
+                  {logoUrl ? (
+                    <img src={logoUrl} alt="" width={16} height={16} className="rounded-sm" onError={(e) => {
+                      const t = e.currentTarget;
+                      t.style.display = 'none';
+                      if (t.nextElementSibling) (t.nextElementSibling as HTMLElement).style.display = 'flex';
+                    }} />
+                  ) : null}
+                  <span className="w-4 h-4 rounded-sm text-[8px] font-bold text-white flex items-center justify-center shrink-0" style={{ backgroundColor: stringToColor(svc.name), display: logoUrl ? 'none' : 'flex' }}>
+                    {svc.name.charAt(0).toUpperCase()}
+                  </span>
+                  {svc.name}
+                </button>
+              );
+            })}
             {filteredServices.length === 0 && (
               <p className="text-xs text-on-surface-variant py-4">Tidak ditemukan.</p>
             )}
@@ -512,7 +526,7 @@ export default function NokosPage() {
               {filteredCountries.map(c => (
                 <button key={c.id} onClick={() => selectCountry(c)}
                   className={`${chipBase} ${selectedCountry?.id === c.id ? chipActive : chipDefault}`}>
-                  <span>{c.emoji}</span>
+                  <span className="text-base leading-none">{c.emoji}</span>
                   <span className="font-bold">{c.code}</span>
                   {c.name}
                 </button>
