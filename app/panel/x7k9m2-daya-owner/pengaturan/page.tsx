@@ -1,6 +1,6 @@
 'use client';
 
-import { Settings, Store, Bell, Shield, Globe, Save, FlaskConical, Loader2 } from 'lucide-react';
+import { Settings, Store, Bell, Shield, Globe, Save, FlaskConical, Loader2, Key, Eye, EyeOff } from 'lucide-react';
 import { useState, useEffect } from 'react';
 
 export default function OwnerPengaturanPage() {
@@ -11,6 +11,22 @@ export default function OwnerPengaturanPage() {
   const [notifRegistrasi, setNotifRegistrasi] = useState(true);
   const [notifPesanan, setNotifPesanan] = useState(true);
   const [testMode, setTestMode] = useState(false);
+
+  // API Keys
+  const [npayLicenseKey, setNpayLicenseKey] = useState('');
+  const [npayWebhookSecret, setNpayWebhookSecret] = useState('');
+  const [npayQrisId, setNpayQrisId] = useState('');
+  const [digiflazzUsername, setDigiflazzUsername] = useState('');
+  const [digiflazzApiKey, setDigiflazzApiKey] = useState('');
+  const [digiflazzProdKey, setDigiflazzProdKey] = useState('');
+  const [sprintpediaApiKey, setSprintpediaApiKey] = useState('');
+  const [sprintpediaSecretKey, setSprintpediaSecretKey] = useState('');
+  const [smscodeToken, setSmscodeToken] = useState('');
+  const [smscodeWebhookSecret, setSmscodeWebhookSecret] = useState('');
+  const [nokosMarkupPct, setNokosMarkupPct] = useState('0');
+  const [nokosMarkupFlat, setNokosMarkupFlat] = useState('0');
+  const [showApiKeys, setShowApiKeys] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -29,6 +45,19 @@ export default function OwnerPengaturanPage() {
           setTestMode(settings.test_mode === 'true');
           setNotifRegistrasi(settings.notif_registrasi !== 'false');
           setNotifPesanan(settings.notif_pesanan !== 'false');
+          // API Keys
+          if (settings.npay_license_key) setNpayLicenseKey(settings.npay_license_key);
+          if (settings.npay_webhook_secret) setNpayWebhookSecret(settings.npay_webhook_secret);
+          if (settings.npay_qris_id) setNpayQrisId(settings.npay_qris_id);
+          if (settings.digiflazz_username) setDigiflazzUsername(settings.digiflazz_username);
+          if (settings.digiflazz_api_key) setDigiflazzApiKey(settings.digiflazz_api_key);
+          if (settings.digiflazz_prod_key) setDigiflazzProdKey(settings.digiflazz_prod_key);
+          if (settings.sprintpedia_api_key) setSprintpediaApiKey(settings.sprintpedia_api_key);
+          if (settings.sprintpedia_secret_key) setSprintpediaSecretKey(settings.sprintpedia_secret_key);
+          if (settings.smscode_token) setSmscodeToken(settings.smscode_token);
+          if (settings.smscode_webhook_secret) setSmscodeWebhookSecret(settings.smscode_webhook_secret);
+          if (settings.nokos_markup_pct) setNokosMarkupPct(settings.nokos_markup_pct);
+          if (settings.nokos_markup_flat) setNokosMarkupFlat(settings.nokos_markup_flat);
         }
       } catch (err) {
         console.error('[Pengaturan] load error:', err);
@@ -52,6 +81,18 @@ export default function OwnerPengaturanPage() {
           test_mode: testMode ? 'true' : 'false',
           notif_registrasi: notifRegistrasi ? 'true' : 'false',
           notif_pesanan: notifPesanan ? 'true' : 'false',
+          npay_license_key: npayLicenseKey,
+          npay_webhook_secret: npayWebhookSecret,
+          npay_qris_id: npayQrisId,
+          digiflazz_username: digiflazzUsername,
+          digiflazz_api_key: digiflazzApiKey,
+          digiflazz_prod_key: digiflazzProdKey,
+          sprintpedia_api_key: sprintpediaApiKey,
+          sprintpedia_secret_key: sprintpediaSecretKey,
+          smscode_token: smscodeToken,
+          smscode_webhook_secret: smscodeWebhookSecret,
+          nokos_markup_pct: nokosMarkupPct,
+          nokos_markup_flat: nokosMarkupFlat,
         }),
       });
       if (res.ok) {
@@ -85,6 +126,109 @@ export default function OwnerPengaturanPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* API & Integrasi — full width */}
+        <div className="lg:col-span-2 bg-surface-container-lowest rounded-xl p-6 shadow-soft border border-outline-variant/20 space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-on-surface flex items-center gap-2 font-[family-name:var(--font-heading)]">
+              <Key size={18} className="text-primary" /> API & Integrasi
+            </h3>
+            <button onClick={() => setShowApiKeys(!showApiKeys)}
+              className="p-2 rounded-lg hover:bg-surface-container-high transition-colors text-on-surface-variant">
+              {showApiKeys ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </div>
+
+          {/* NPay */}
+          <div>
+            <p className="text-xs font-bold text-primary mb-3 uppercase tracking-wider">NPay (QRIS)</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">License Key</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={npayLicenseKey} onChange={e => setNpayLicenseKey(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">Webhook Secret</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={npayWebhookSecret} onChange={e => setNpayWebhookSecret(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">QRIS UUID</label>
+                <input type="text" value={npayQrisId} onChange={e => setNpayQrisId(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+            </div>
+          </div>
+
+          {/* Digiflazz */}
+          <div>
+            <p className="text-xs font-bold text-primary mb-3 uppercase tracking-wider">Digiflazz</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">Username</label>
+                <input type="text" value={digiflazzUsername} onChange={e => setDigiflazzUsername(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">API Key (Dev)</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={digiflazzApiKey} onChange={e => setDigiflazzApiKey(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">API Key (Prod)</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={digiflazzProdKey} onChange={e => setDigiflazzProdKey(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+            </div>
+          </div>
+
+          {/* SprintPedia */}
+          <div>
+            <p className="text-xs font-bold text-primary mb-3 uppercase tracking-wider">SprintPedia</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">API Key</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={sprintpediaApiKey} onChange={e => setSprintpediaApiKey(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">Secret Key</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={sprintpediaSecretKey} onChange={e => setSprintpediaSecretKey(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+            </div>
+          </div>
+
+          {/* SMSCode.gg */}
+          <div>
+            <p className="text-xs font-bold text-primary mb-3 uppercase tracking-wider">SMSCode.gg (Nokos)</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">API Token</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={smscodeToken} onChange={e => setSmscodeToken(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">Webhook Secret</label>
+                <input type={showApiKeys ? 'text' : 'password'} value={smscodeWebhookSecret} onChange={e => setSmscodeWebhookSecret(e.target.value)}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">Markup %</label>
+                <input type="number" value={nokosMarkupPct} onChange={e => setNokosMarkupPct(e.target.value)} min="0"
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">Markup Flat (Rp)</label>
+                <input type="number" value={nokosMarkupFlat} onChange={e => setNokosMarkupFlat(e.target.value)} min="0"
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2 px-3 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+            </div>
+            <p className="text-xs text-on-surface-variant mt-2">
+              Webhook URL: <code className="bg-surface-container-high px-1.5 py-0.5 rounded text-xs">https://dayamartofficial.my.id/api/nokos/webhook</code>
+            </p>
+          </div>
+        </div>
         {/* Store Info */}
         <div className="bg-surface-container-lowest rounded-xl p-6 shadow-soft border border-outline-variant/20">
           <h3 className="font-bold text-sm text-on-surface mb-4 flex items-center gap-2 font-[family-name:var(--font-heading)]">

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServices, getCountries, getProducts, SmsCodeError } from '@/lib/smscode';
+import { getServices, getCountries, getProducts, getOperators, SmsCodeError } from '@/lib/smscode';
 import { getSettings } from '@/lib/server-config';
 
 /**
@@ -39,15 +39,27 @@ export async function GET(req: Request) {
     if (type === 'products') {
       const countryId = searchParams.get('country_id');
       const platformId = searchParams.get('platform_id');
+      const operatorId = searchParams.get('operator_id');
       if (!countryId || !platformId) {
         return NextResponse.json({ error: 'country_id dan platform_id wajib' }, { status: 400 });
       }
       const raw = await getProducts({
         countryId: Number(countryId),
         platformId: Number(platformId),
+        ...(operatorId ? { operatorId: Number(operatorId) } : {}),
         limit: 100,
       });
       const data = raw.map(p => ({ ...p, sell_price: applyMarkup(p.price), cost_price: p.price }));
+      return NextResponse.json({ ok: true, data });
+    }
+
+    if (type === 'operators') {
+      const countryId = searchParams.get('country_id');
+      const platformId = searchParams.get('platform_id');
+      if (!countryId || !platformId) {
+        return NextResponse.json({ error: 'country_id dan platform_id wajib' }, { status: 400 });
+      }
+      const data = await getOperators(Number(countryId), Number(platformId));
       return NextResponse.json({ ok: true, data });
     }
 

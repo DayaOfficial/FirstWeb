@@ -3,48 +3,53 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
-  ChevronRight, ShieldCheck, ArrowLeft, Package, Copy,
-  CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound,
+  ChevronRight, ShieldCheck, Package, Copy, Search,
+  CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound, Signal,
 } from 'lucide-react';
 import { formatRupiah } from '@/lib/utils';
-import BrandImage from '@/components/ui/BrandImage';
-import { createClient } from '@/lib/supabase/client';
 import PaymentStep from '@/components/checkout/payment-step';
 
 interface CatalogService { id: number; code: string; name: string; active: boolean }
 interface CatalogCountry { id: number; code: string; name: string; dial_code: string; emoji: string; active: boolean }
+interface CatalogOperator { operator_id: number | null; code: string; name: string; local_name: string | null }
 interface CatalogProduct {
   id: number; name: string; country_id: number; platform_id: number;
   catalog_product_id: number; operator_id: number | null; operator_name: string | null;
   available: number; price: number; sell_price: number; cost_price: number; active: boolean;
 }
 
-type Step = 'services' | 'countries' | 'confirm' | 'payment' | 'number' | 'done';
-
 export default function NokosPage() {
-  /* ── Catalog state ── */
+  /* ── Catalog ── */
   const [services, setServices] = useState<CatalogService[]>([]);
   const [countries, setCountries] = useState<CatalogCountry[]>([]);
+  const [operators, setOperators] = useState<CatalogOperator[]>([]);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  const [loadingServices, setLoadingServices] = useState(true);
+  const [loadingCountries, setLoadingCountries] = useState(false);
+  const [loadingOperators, setLoadingOperators] = useState(false);
+  const [loadingProducts, setLoadingProducts] = useState(false);
+
+  /* ── Search ── */
+  const [searchService, setSearchService] = useState('');
+  const [searchCountry, setSearchCountry] = useState('');
 
   /* ── Selection ── */
   const [selectedService, setSelectedService] = useState<CatalogService | null>(null);
   const [selectedCountry, setSelectedCountry] = useState<CatalogCountry | null>(null);
+  const [selectedOperator, setSelectedOperator] = useState<CatalogOperator | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(null);
 
-  /* ── Flow state ── */
-  const [step, setStep] = useState<Step>('services');
+  /* ── Payment flow ── */
   const [ordering, setOrdering] = useState(false);
-
-  /* ── Payment state ── */
+  const [showPayment, setShowPayment] = useState(false);
   const [paymentData, setPaymentData] = useState<{
     orderId: string; orderCode: string; qrString: string | null;
     qrImage: string | null; testMode: boolean; amount: number;
     totalPayment: number | null; expiresAt: string | null; productName: string;
   } | null>(null);
 
-  /* ── SMSCode order state ── */
+  /* ── SMSCode order ── */
   const [phoneNumber, setPhoneNumber] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [smsStatus, setSmsStatus] = useState('');
@@ -54,8 +59,9 @@ export default function NokosPage() {
   const [resending, setResending] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [showNumberStep, setShowNumberStep] = useState(false);
 
-  /* ── Restore pending from sessionStorage ── */
+  /* ── Restore from session ── */
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem('daya_pending_nokos');
@@ -70,70 +76,100 @@ export default function NokosPage() {
             setPhoneNumber(p.phoneNumber || '');
             setOtpCode(p.otpCode || '');
             setSmsStatus(p.smsStatus || 'ACTIVE');
-            setStep(p.step);
+            setShowNumberStep(true);
           } else {
-            setStep('payment');
+            setShowPayment(true);
           }
         }
       }
     } catch { /* ignore */ }
   }, []);
 
-  /* ── Persist to sessionStorage ── */
   const persist = useCallback((extra: Record<string, unknown> = {}) => {
     try {
       sessionStorage.setItem('daya_pending_nokos', JSON.stringify({
         paymentData, selectedService, selectedCountry, selectedProduct,
-        step, phoneNumber, otpCode, smsStatus, ...extra,
+        phoneNumber, otpCode, smsStatus, ...extra,
       }));
     } catch { /* ignore */ }
-  }, [paymentData, selectedService, selectedCountry, selectedProduct, step, phoneNumber, otpCode, smsStatus]);
+  }, [paymentData, selectedService, selectedCountry, selectedProduct, phoneNumber, otpCode, smsStatus]);
 
-  /* ── Load services on mount ── */
+  /* ── Load services ── */
   useEffect(() => {
     (async () => {
-      setLoading(true);
-      const res = await fetch('/api/nokos/catalog?type=services');
-      const json = await res.json();
-      if (json.ok) setServices(json.data.filter((s: CatalogService) => s.active));
-      setLoading(false);
+      setLoadingServices(true);
+      try {
+        const res = await fetch('/api/nokos/catalog?type=services');
+        const json = await res.json();
+        if (json.ok) setServices(json.data.filter((s: CatalogService) => s.active));
+      } catch { /* ignore */ }
+      setLoadingServices(false);
     })();
   }, []);
 
-  /* ── Load countries when service selected ── */
+  /* ── Select service → load countries ── */
   const selectService = async (svc: CatalogService) => {
     setSelectedService(svc);
-    setLoading(true);
-    const res = await fetch('/api/nokos/catalog?type=countries');
-    const json = await res.json();
-    if (json.ok) setCountries(json.data.filter((c: CatalogCountry) => c.active));
-    setStep('countries');
-    setLoading(false);
+    setSelectedCountry(null);
+    setSelectedOperator(null);
+    setSelectedProduct(null);
+    setOperators([]);
+    setProducts([]);
+    setLoadingCountries(true);
+    try {
+      const res = await fetch('/api/nokos/catalog?type=countries');
+      const json = await res.json();
+      if (json.ok) setCountries(json.data.filter((c: CatalogCountry) => c.active));
+    } catch { /* ignore */ }
+    setLoadingCountries(false);
   };
 
-  /* ── Load products when country selected ── */
+  /* ── Select country → load operators ── */
   const selectCountry = async (country: CatalogCountry) => {
     if (!selectedService) return;
     setSelectedCountry(country);
-    setLoading(true);
-    const res = await fetch(`/api/nokos/catalog?type=products&country_id=${country.id}&platform_id=${selectedService.id}`);
-    const json = await res.json();
-    if (json.ok && json.data.length > 0) {
-      setProducts(json.data);
-      // Auto-select cheapest available product
-      const avail = json.data.filter((p: CatalogProduct) => p.available > 0).sort((a: CatalogProduct, b: CatalogProduct) => a.sell_price - b.sell_price);
-      if (avail.length > 0) setSelectedProduct(avail[0]);
-    } else {
-      setProducts([]);
-      setSelectedProduct(null);
-    }
-    setStep('confirm');
-    setLoading(false);
+    setSelectedOperator(null);
+    setSelectedProduct(null);
+    setProducts([]);
+    setLoadingOperators(true);
+    try {
+      const res = await fetch(`/api/nokos/catalog?type=operators&country_id=${country.id}&platform_id=${selectedService.id}`);
+      const json = await res.json();
+      if (json.ok) {
+        setOperators(json.data);
+        if (json.data.length > 0) {
+          handleSelectOperator(json.data[0], country);
+        }
+      }
+    } catch { /* ignore */ }
+    setLoadingOperators(false);
   };
 
-  /* ── Create DayaMart order + QRIS ── */
-  const handleConfirmBuy = async () => {
-    if (!selectedProduct || !selectedService || !selectedCountry || ordering) return;
+  /* ── Select operator → load products ── */
+  const handleSelectOperator = async (op: CatalogOperator, country?: CatalogCountry) => {
+    if (!selectedService) return;
+    const c = country || selectedCountry;
+    if (!c) return;
+    setSelectedOperator(op);
+    setSelectedProduct(null);
+    setLoadingProducts(true);
+    try {
+      const opParam = op.operator_id !== null ? `&operator_id=${op.operator_id}` : '';
+      const res = await fetch(`/api/nokos/catalog?type=products&country_id=${c.id}&platform_id=${selectedService.id}${opParam}`);
+      const json = await res.json();
+      if (json.ok) {
+        setProducts(json.data.filter((p: CatalogProduct) => p.available > 0));
+      } else {
+        setProducts([]);
+      }
+    } catch { setProducts([]); }
+    setLoadingProducts(false);
+  };
+
+  /* ── Buy → create QRIS ── */
+  const handleBuy = async (product: CatalogProduct) => {
+    if (!selectedService || !selectedCountry || ordering) return;
+    setSelectedProduct(product);
     setOrdering(true);
 
     try {
@@ -143,31 +179,29 @@ export default function NokosPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           product_name: productName,
-          amount: selectedProduct.sell_price,
+          amount: product.sell_price,
           module_hint: 'nokos',
         }),
       });
       const data = await res.json();
-
       if (!res.ok) {
         alert('Gagal membuat pesanan: ' + (data?.error || 'Unknown'));
         setOrdering(false);
         return;
       }
-
       const pd = {
         orderId: data.orderId,
         orderCode: data.orderCode,
         qrString: data.qrString || null,
         qrImage: data.qrImage || null,
         testMode: data.testMode || false,
-        amount: selectedProduct.sell_price,
+        amount: product.sell_price,
         totalPayment: data.totalPayment || null,
         expiresAt: data.expiresAt || null,
         productName,
       };
       setPaymentData(pd);
-      setStep('payment');
+      setShowPayment(true);
       persist({ paymentData: pd, step: 'payment' });
     } catch {
       alert('Gagal: Kesalahan jaringan');
@@ -175,11 +209,9 @@ export default function NokosPage() {
     setOrdering(false);
   };
 
-  /* ── After QRIS payment confirmed → create SMSCode order ── */
+  /* ── Payment success → create SMSCode order ── */
   const handlePaymentSuccess = useCallback(async () => {
     if (!paymentData || !selectedProduct) return;
-
-    // Create SMSCode order via backend
     const res = await fetch('/api/nokos/order', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -190,11 +222,11 @@ export default function NokosPage() {
       }),
     });
     const json = await res.json();
-
     if (json.ok && json.phone_number) {
       setPhoneNumber(json.phone_number);
       setSmsStatus(json.status || 'ACTIVE');
-      setStep('number');
+      setShowPayment(false);
+      setShowNumberStep(true);
       setPollingActive(true);
       persist({ step: 'number', phoneNumber: json.phone_number, smsStatus: json.status || 'ACTIVE' });
     } else {
@@ -202,30 +234,23 @@ export default function NokosPage() {
     }
   }, [paymentData, selectedProduct, persist]);
 
-  /* ── Poll for OTP ── */
+  /* ── Poll OTP ── */
   useEffect(() => {
     if (!pollingActive || !paymentData?.orderId) return;
-
     const poll = async () => {
       try {
         const res = await fetch(`/api/nokos/order/${paymentData.orderId}`);
         const json = await res.json();
         if (!json.ok) return;
-
         setSmsStatus(json.status);
-
         if (json.otp_code) {
           setOtpCode(json.otp_code);
           setPollingActive(false);
           persist({ otpCode: json.otp_code, smsStatus: json.status });
         }
-
-        if (json.status === 'CANCELED' || json.status === 'EXPIRED') {
-          setPollingActive(false);
-        }
+        if (json.status === 'CANCELED' || json.status === 'EXPIRED') setPollingActive(false);
       } catch { /* ignore */ }
     };
-
     poll();
     pollRef.current = setInterval(poll, 5000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
@@ -235,25 +260,19 @@ export default function NokosPage() {
   const handleResend = async () => {
     if (!paymentData?.orderId || resending) return;
     setResending(true);
-    try {
-      await fetch(`/api/nokos/order/${paymentData.orderId}/resend`, { method: 'POST' });
-      setPollingActive(true);
-    } catch { /* ignore */ }
+    try { await fetch(`/api/nokos/order/${paymentData.orderId}/resend`, { method: 'POST' }); setPollingActive(true); } catch { /* */ }
     setResending(false);
   };
-
   const handleFinish = async () => {
     if (!paymentData?.orderId || finishing) return;
     setFinishing(true);
     try {
       await fetch(`/api/nokos/order/${paymentData.orderId}/finish`, { method: 'POST' });
       setSmsStatus('COMPLETED');
-      setStep('done');
       sessionStorage.removeItem('daya_pending_nokos');
-    } catch { /* ignore */ }
+    } catch { /* */ }
     setFinishing(false);
   };
-
   const handleCancel = async () => {
     if (!paymentData?.orderId || canceling) return;
     if (!confirm('Batalkan pesanan? Nomor akan dilepas.')) return;
@@ -263,28 +282,39 @@ export default function NokosPage() {
       setSmsStatus('CANCELED');
       setPollingActive(false);
       sessionStorage.removeItem('daya_pending_nokos');
-    } catch { /* ignore */ }
+    } catch { /* */ }
     setCanceling(false);
   };
-
   const copyText = (text: string, type: 'phone' | 'otp') => {
     navigator.clipboard.writeText(text);
     setCopied(type);
     setTimeout(() => setCopied(null), 2000);
   };
-
   const resetAll = () => {
-    setSelectedService(null); setSelectedCountry(null); setSelectedProduct(null);
+    setSelectedService(null); setSelectedCountry(null); setSelectedOperator(null); setSelectedProduct(null);
+    setCountries([]); setOperators([]); setProducts([]);
     setPaymentData(null); setPhoneNumber(''); setOtpCode(''); setSmsStatus('');
-    setStep('services'); setPollingActive(false);
+    setShowPayment(false); setShowNumberStep(false); setPollingActive(false);
+    setSearchService(''); setSearchCountry('');
     sessionStorage.removeItem('daya_pending_nokos');
   };
 
-  /* ═══════════════════════════════════════════
-     STEP: NUMBER — Nomor + OTP
-     ═══════════════════════════════════════════ */
-  if (step === 'number' || step === 'done') {
-    const isDone = step === 'done' || smsStatus === 'COMPLETED';
+  /* ── Filtered lists ── */
+  const filteredServices = services.filter(s => s.name.toLowerCase().includes(searchService.toLowerCase()));
+  const filteredCountries = countries.filter(c =>
+    c.name.toLowerCase().includes(searchCountry.toLowerCase()) ||
+    c.code.toLowerCase().includes(searchCountry.toLowerCase())
+  );
+
+  const chipBase = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-all whitespace-nowrap';
+  const chipDefault = 'border-outline-variant/40 text-on-surface hover:border-primary/60 hover:bg-primary/5';
+  const chipActive = 'border-primary bg-primary/10 text-primary ring-1 ring-primary/30';
+
+  /* ════════════════════════════════════════════════
+     NUMBER / OTP STEP
+     ════════════════════════════════════════════════ */
+  if (showNumberStep) {
+    const isDone = smsStatus === 'COMPLETED';
     const isCanceled = smsStatus === 'CANCELED' || smsStatus === 'EXPIRED';
 
     return (
@@ -296,9 +326,7 @@ export default function NokosPage() {
           <ChevronRight size={14} />
           <span className="text-primary font-semibold">{isDone ? 'Selesai' : isCanceled ? 'Dibatalkan' : 'Menunggu OTP'}</span>
         </nav>
-
         <div className="max-w-md mx-auto space-y-6">
-          {/* Header */}
           <div className="text-center">
             {isDone && <CheckCircle2 size={56} className="mx-auto mb-3 text-accent-green" />}
             {isCanceled && <XCircle size={56} className="mx-auto mb-3 text-error" />}
@@ -313,7 +341,6 @@ export default function NokosPage() {
             )}
           </div>
 
-          {/* Phone Number */}
           {phoneNumber && (
             <div className="bg-surface-container-low rounded-xl border border-outline-variant p-4">
               <p className="text-xs text-on-surface-variant font-semibold mb-2 flex items-center gap-1.5">
@@ -334,7 +361,6 @@ export default function NokosPage() {
             </div>
           )}
 
-          {/* OTP Code */}
           {otpCode && (
             <div className="bg-accent-green/5 rounded-xl border border-accent-green/30 p-4">
               <p className="text-xs text-accent-green font-semibold mb-2 flex items-center gap-1.5">
@@ -350,7 +376,6 @@ export default function NokosPage() {
             </div>
           )}
 
-          {/* Actions */}
           {!isDone && !isCanceled && (
             <div className="flex flex-col gap-3">
               {otpCode && (
@@ -391,10 +416,10 @@ export default function NokosPage() {
     );
   }
 
-  /* ═══════════════════════════════════════════
-     STEP: PAYMENT — QRIS
-     ═══════════════════════════════════════════ */
-  if (step === 'payment' && paymentData) {
+  /* ════════════════════════════════════════════════
+     PAYMENT STEP
+     ════════════════════════════════════════════════ */
+  if (showPayment && paymentData) {
     return (
       <div className="space-y-6 animate-fade-in">
         <nav className="flex items-center gap-2 text-sm text-on-surface-variant flex-wrap">
@@ -404,7 +429,6 @@ export default function NokosPage() {
           <ChevronRight size={14} />
           <span className="text-primary font-semibold">Pembayaran</span>
         </nav>
-
         <PaymentStep
           orderId={paymentData.orderId}
           qrisUrl={null}
@@ -421,163 +445,11 @@ export default function NokosPage() {
     );
   }
 
-  /* ═══════════════════════════════════════════
-     STEP: CONFIRM — Detail & Beli
-     ═══════════════════════════════════════════ */
-  if (step === 'confirm' && selectedService && selectedCountry) {
-    const noProduct = !selectedProduct || products.filter(p => p.available > 0).length === 0;
-
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <nav className="flex items-center gap-2 text-sm text-on-surface-variant flex-wrap">
-          <Link href="/" className="hover:text-primary transition-colors">Beranda</Link>
-          <ChevronRight size={14} />
-          <button onClick={resetAll} className="hover:text-primary transition-colors">Nokos</button>
-          <ChevronRight size={14} />
-          <button onClick={() => { setSelectedCountry(null); setStep('countries'); }} className="hover:text-primary transition-colors">{selectedService.name}</button>
-          <ChevronRight size={14} />
-          <span className="text-primary font-semibold">{selectedCountry.name}</span>
-        </nav>
-
-        <button onClick={() => { setSelectedCountry(null); setStep('countries'); }}
-          className="flex items-center gap-2 text-sm text-on-surface-variant hover:text-primary transition-colors group">
-          <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
-          Kembali ke Negara
-        </button>
-
-        <div className="max-w-2xl mx-auto">
-          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-soft overflow-hidden">
-            <div className="gradient-primary p-6 flex items-center gap-4">
-              <span className="text-4xl">{selectedCountry.emoji}</span>
-              <div className="text-white">
-                <h1 className="text-xl font-bold font-[family-name:var(--font-heading)]">
-                  {selectedService.name} — {selectedCountry.name}
-                </h1>
-                <p className="text-sm text-white/70 mt-1">Nomor virtual untuk verifikasi</p>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-6">
-              {/* Product Selection */}
-              {products.filter(p => p.available > 0).length > 1 && (
-                <div>
-                  <p className="text-xs text-on-surface-variant font-semibold mb-2">Pilih Paket:</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {products.filter(p => p.available > 0).map(p => (
-                      <button key={p.id} onClick={() => setSelectedProduct(p)}
-                        className={`p-3 rounded-xl border text-left transition-all ${selectedProduct?.id === p.id
-                          ? 'border-primary bg-primary/5'
-                          : 'border-outline-variant/30 hover:border-primary/40'}`}>
-                        <p className="text-sm font-semibold text-on-surface">{p.name}</p>
-                        <div className="flex items-center justify-between mt-1">
-                          <span className="text-sm font-bold text-primary">{formatRupiah(p.sell_price)}</span>
-                          <span className="text-xs text-accent-green">Stok: {p.available}</span>
-                        </div>
-                        {p.operator_name && <p className="text-xs text-on-surface-variant mt-0.5">{p.operator_name}</p>}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Price & Stock */}
-              {selectedProduct && (
-                <div className="flex items-center justify-between flex-wrap gap-4">
-                  <div>
-                    <p className="text-xs text-on-surface-variant mb-1">Harga</p>
-                    <p className="text-3xl font-extrabold text-primary font-[family-name:var(--font-heading)]">
-                      {formatRupiah(selectedProduct.sell_price)}
-                    </p>
-                  </div>
-                  <div className="px-4 py-2 rounded-full text-sm font-semibold bg-accent-green/10 text-accent-green">
-                    ✅ Tersedia: {selectedProduct.available}
-                  </div>
-                </div>
-              )}
-
-              {/* Buy Button */}
-              {!noProduct && selectedProduct && (
-                <button onClick={handleConfirmBuy} disabled={ordering}
-                  className="w-full py-3.5 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all disabled:opacity-50 flex items-center justify-center gap-2">
-                  {ordering ? <Loader2 size={18} className="animate-spin" /> : <Package size={18} />}
-                  {ordering ? 'Memproses...' : `Pesan Sekarang — ${formatRupiah(selectedProduct.sell_price)}`}
-                </button>
-              )}
-
-              {noProduct && (
-                <button disabled className="w-full py-3.5 rounded-full bg-gray-300 text-gray-500 font-semibold text-sm cursor-not-allowed">
-                  Stok Habis
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  /* ═══════════════════════════════════════════
-     STEP: COUNTRIES — Pilih Negara
-     ═══════════════════════════════════════════ */
-  if (step === 'countries' && selectedService) {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <nav className="flex items-center gap-2 text-sm text-on-surface-variant flex-wrap">
-          <Link href="/" className="hover:text-primary transition-colors">Beranda</Link>
-          <ChevronRight size={14} />
-          <button onClick={resetAll} className="hover:text-primary transition-colors">Nokos</button>
-          <ChevronRight size={14} />
-          <span className="text-primary font-semibold">{selectedService.name}</span>
-        </nav>
-
-        <button onClick={resetAll}
-          className="flex items-center gap-2 text-sm text-on-surface-variant hover:text-primary transition-colors group">
-          <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
-          Kembali ke Aplikasi
-        </button>
-
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-            <ShieldCheck size={24} className="text-primary" />
-          </div>
-          <div>
-            <h1 className="text-2xl lg:text-3xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
-              {selectedService.name} — Pilih Negara
-            </h1>
-            <p className="text-sm text-on-surface-variant mt-1">{countries.length} negara tersedia</p>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-20"><Loader2 size={32} className="animate-spin text-primary" /></div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {countries.map(country => (
-              <button key={country.id} onClick={() => selectCountry(country)}
-                className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-soft overflow-hidden flex flex-col items-center p-5 text-center transition-all shadow-hover-effect cursor-pointer hover:border-primary/40">
-                <span className="text-4xl mb-3">{country.emoji}</span>
-                <h3 className="font-semibold text-base text-on-surface">{country.name}</h3>
-                <p className="text-xs text-on-surface-variant mt-1">{country.code}</p>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {!loading && countries.length === 0 && (
-          <div className="text-center py-16 text-on-surface-variant">
-            <Package size={48} className="mx-auto mb-4 opacity-30" />
-            <p className="text-sm">Belum ada negara tersedia untuk {selectedService.name}.</p>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  /* ═══════════════════════════════════════════
-     STEP: SERVICES — Pilih Aplikasi
-     ═══════════════════════════════════════════ */
+  /* ════════════════════════════════════════════════
+     MAIN CATALOG — Single-page chip layout
+     ════════════════════════════════════════════════ */
   return (
-    <div className="space-y-8 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
       <nav className="flex items-center gap-2 text-sm text-on-surface-variant">
         <Link href="/" className="hover:text-primary transition-colors">Beranda</Link>
         <ChevronRight size={14} />
@@ -585,30 +457,140 @@ export default function NokosPage() {
       </nav>
 
       <div>
-        <h1 className="text-2xl lg:text-3xl font-bold text-primary font-[family-name:var(--font-heading)] flex items-center gap-2">
-          <ShieldCheck size={28} /> Nomor Kosong (Nokos)
+        <h1 className="text-xl lg:text-2xl font-bold text-primary font-[family-name:var(--font-heading)] flex items-center gap-2">
+          <ShieldCheck size={24} /> Nomor Kosong (Nokos)
         </h1>
-        <p className="text-sm text-on-surface-variant mt-2">Pilih aplikasi untuk melihat negara yang tersedia.</p>
+        <p className="text-xs text-on-surface-variant mt-1">Nomor virtual untuk verifikasi OTP otomatis</p>
       </div>
 
-      {loading ? (
-        <div className="flex items-center justify-center py-20"><Loader2 size={32} className="animate-spin text-primary" /></div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-          {services.map(svc => (
-            <button key={svc.id} onClick={() => selectService(svc)}
-              className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-soft overflow-hidden flex flex-col items-center p-5 text-center transition-all shadow-hover-effect hover:border-primary/40">
-              <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mb-3">
-                <ShieldCheck size={24} className="text-primary" />
-              </div>
-              <h3 className="font-bold text-base text-on-surface">{svc.name}</h3>
-              <p className="text-xs text-on-surface-variant mt-1">{svc.code}</p>
-            </button>
-          ))}
+      {/* ── SERVICE ── */}
+      <section>
+        <div className="flex items-center gap-3 mb-3">
+          <h2 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
+            Service {services.length > 0 && <span className="text-primary">({filteredServices.length} of {services.length})</span>}
+          </h2>
+          <div className="relative flex-1 max-w-xs">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+            <input type="text" placeholder="Cari service..." value={searchService} onChange={e => setSearchService(e.target.value)}
+              className="w-full bg-surface-container-low border border-outline-variant rounded-full py-1.5 pl-8 pr-3 text-xs focus:outline-none focus:border-primary transition-all" />
+          </div>
         </div>
+        {loadingServices ? (
+          <div className="flex items-center justify-center py-8"><Loader2 size={24} className="animate-spin text-primary" /></div>
+        ) : (
+          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+            {filteredServices.map(svc => (
+              <button key={svc.id} onClick={() => selectService(svc)}
+                className={`${chipBase} ${selectedService?.id === svc.id ? chipActive : chipDefault}`}>
+                {svc.name}
+              </button>
+            ))}
+            {filteredServices.length === 0 && (
+              <p className="text-xs text-on-surface-variant py-4">Tidak ditemukan.</p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* ── COUNTRY ── */}
+      {selectedService && (
+        <section className="animate-fade-in">
+          <div className="flex items-center gap-3 mb-3">
+            <h2 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
+              Country {countries.length > 0 && <span className="text-primary">({filteredCountries.length} of {countries.length})</span>}
+            </h2>
+            <div className="relative flex-1 max-w-xs">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+              <input type="text" placeholder="Cari negara..." value={searchCountry} onChange={e => setSearchCountry(e.target.value)}
+                className="w-full bg-surface-container-low border border-outline-variant rounded-full py-1.5 pl-8 pr-3 text-xs focus:outline-none focus:border-primary transition-all" />
+            </div>
+          </div>
+          {loadingCountries ? (
+            <div className="flex items-center justify-center py-8"><Loader2 size={24} className="animate-spin text-primary" /></div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+              {filteredCountries.map(c => (
+                <button key={c.id} onClick={() => selectCountry(c)}
+                  className={`${chipBase} ${selectedCountry?.id === c.id ? chipActive : chipDefault}`}>
+                  <span>{c.emoji}</span>
+                  <span className="font-bold">{c.code}</span>
+                  {c.name}
+                </button>
+              ))}
+              {filteredCountries.length === 0 && (
+                <p className="text-xs text-on-surface-variant py-4">Tidak ditemukan.</p>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
-      {!loading && services.length === 0 && (
+      {/* ── OPERATOR ── */}
+      {selectedCountry && operators.length > 0 && (
+        <section className="animate-fade-in">
+          <h2 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-3">
+            Operator <span className="text-primary">({operators.length})</span>
+          </h2>
+          {loadingOperators ? (
+            <div className="flex items-center justify-center py-6"><Loader2 size={24} className="animate-spin text-primary" /></div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {operators.map((op, i) => (
+                <button key={op.operator_id ?? `any-${i}`} onClick={() => handleSelectOperator(op)}
+                  className={`${chipBase} ${
+                    (selectedOperator?.operator_id === op.operator_id && selectedOperator?.code === op.code)
+                      ? chipActive : chipDefault
+                  }`}>
+                  <Signal size={12} />
+                  {op.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── PRODUCTS ── */}
+      {selectedOperator && (
+        <section className="animate-fade-in">
+          <h2 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider mb-3">
+            Products <span className="text-primary">({products.length})</span>
+          </h2>
+          {loadingProducts ? (
+            <div className="flex items-center justify-center py-6"><Loader2 size={24} className="animate-spin text-primary" /></div>
+          ) : products.length === 0 ? (
+            <div className="text-center py-8 text-on-surface-variant">
+              <Package size={32} className="mx-auto mb-2 opacity-30" />
+              <p className="text-xs">Stok habis untuk kombinasi ini.</p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {products.map(p => (
+                <div key={p.id}
+                  className="flex items-center justify-between bg-surface-container-lowest border border-outline-variant/30 rounded-xl px-4 py-2.5 hover:border-primary/40 transition-all group">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-on-surface truncate">{p.name}</p>
+                    <div className="flex items-center gap-3 mt-0.5">
+                      {p.operator_name && <span className="text-[10px] text-on-surface-variant">{p.operator_name}</span>}
+                      <span className="text-[10px] text-accent-green font-semibold">Stok: {p.available}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 ml-3">
+                    <span className="text-sm font-bold text-primary">{formatRupiah(p.sell_price)}</span>
+                    <button onClick={() => handleBuy(p)} disabled={ordering}
+                      className="px-4 py-1.5 rounded-full gradient-primary text-white text-xs font-semibold hover:opacity-90 transition-all disabled:opacity-50 flex items-center gap-1.5">
+                      {ordering && selectedProduct?.id === p.id ? <Loader2 size={12} className="animate-spin" /> : <Package size={12} />}
+                      Beli
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {!selectedService && !loadingServices && services.length === 0 && (
         <div className="text-center py-16 text-on-surface-variant">
           <ShieldCheck size={48} className="mx-auto mb-4 opacity-30" />
           <p className="text-sm">Layanan nokos belum tersedia. Pastikan API token sudah dikonfigurasi.</p>
