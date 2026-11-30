@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ChevronRight, ShieldCheck, Package, Copy, Search,
   CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound, Signal,
@@ -9,6 +10,14 @@ import {
 import { formatRupiah } from '@/lib/utils';
 import { getServiceLogoUrl, stringToColor } from '@/lib/service-logos';
 import PaymentStep from '@/components/checkout/payment-step';
+
+export default function NokosPageWrapper() {
+  return (
+    <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 size={40} className="animate-spin text-primary" /></div>}>
+      <NokosPage />
+    </Suspense>
+  );
+}
 
 interface CatalogService { id: number; code: string; name: string; active: boolean }
 interface CatalogCountry { id: number; code: string; name: string; dial_code: string; emoji: string; active: boolean }
@@ -19,7 +28,8 @@ interface CatalogProduct {
   available: number; price: number; sell_price: number; cost_price: number; active: boolean;
 }
 
-export default function NokosPage() {
+function NokosPage() {
+  const searchParams = useSearchParams();
   /* ── Catalog ── */
   const [services, setServices] = useState<CatalogService[]>([]);
   const [countries, setCountries] = useState<CatalogCountry[]>([]);
@@ -94,6 +104,61 @@ export default function NokosPage() {
       }));
     } catch { /* ignore */ }
   }, [paymentData, selectedService, selectedCountry, selectedProduct, phoneNumber, otpCode, smsStatus]);
+
+  /* ── Resume from ?resume=ORDER_ID (from riwayat transaksi) ── */
+  const [resuming, setResuming] = useState(false);
+  useEffect(() => {
+    const resumeId = searchParams.get('resume');
+    if (!resumeId || paymentData || showNumberStep || showPayment) return;
+
+    let cancelled = false;
+    const doResume = async () => {
+      setResuming(true);
+      try {
+        const res = await fetch(`/api/nokos/order/${resumeId}`);
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (!json.ok) {
+          alert('Pesanan tidak ditemukan atau sudah selesai.');
+          setResuming(false);
+          return;
+        }
+
+        const pd = {
+          orderId: resumeId,
+          orderCode: '',
+          qrString: null,
+          qrImage: null,
+          testMode: false,
+          amount: 0,
+          totalPayment: null,
+          expiresAt: null,
+          productName: 'Nokos (Resume)',
+        };
+        setPaymentData(pd);
+
+        if (json.phone_number) {
+          setPhoneNumber(json.phone_number);
+          setOtpCode(json.otp_code || '');
+          setSmsStatus(json.status || 'ACTIVE');
+          setShowNumberStep(true);
+          if (!json.otp_code && json.status !== 'COMPLETED' && json.status !== 'CANCELED' && json.status !== 'EXPIRED') {
+            setPollingActive(true);
+          }
+        } else {
+          setShowPayment(true);
+        }
+      } catch {
+        if (!cancelled) alert('Gagal memuat pesanan. Coba lagi.');
+      }
+      if (!cancelled) setResuming(false);
+    };
+
+    doResume();
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   /* ── Load services ── */
   useEffect(() => {
@@ -213,25 +278,35 @@ export default function NokosPage() {
   /* ── Payment success → create SMSCode order ── */
   const handlePaymentSuccess = useCallback(async () => {
     if (!paymentData || !selectedProduct) return;
-    const res = await fetch('/api/nokos/order', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        dayamart_order_id: paymentData.orderId,
-        catalog_product_id: selectedProduct.catalog_product_id,
-        max_price: selectedProduct.cost_price,
-      }),
-    });
-    const json = await res.json();
-    if (json.ok && json.phone_number) {
-      setPhoneNumber(json.phone_number);
-      setSmsStatus(json.status || 'ACTIVE');
-      setShowPayment(false);
-      setShowNumberStep(true);
-      setPollingActive(true);
-      persist({ step: 'number', phoneNumber: json.phone_number, smsStatus: json.status || 'ACTIVE' });
-    } else {
-      alert('Gagal mendapatkan nomor: ' + (json.error || 'Coba lagi'));
+    try {
+      const res = await fetch('/api/nokos/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dayamart_order_id: paymentData.orderId,
+          catalog_product_id: selectedProduct.catalog_product_id,
+          max_price: selectedProduct.cost_price,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && json.phone_number) {
+        setPhoneNumber(json.phone_number);
+        setSmsStatus(json.status || 'ACTIVE');
+        setShowPayment(false);
+        setShowNumberStep(true);
+        setPollingActive(true);
+        persist({ step: 'number', phoneNumber: json.phone_number, smsStatus: json.status || 'ACTIVE' });
+      } else if (json.needs_refund) {
+        setSmsStatus('FAILED');
+        setShowPayment(false);
+        setShowNumberStep(true);
+        persist({ step: 'number', smsStatus: 'FAILED' });
+        alert(json.error || 'Gagal mendapatkan nomor. Pembayaran akan di-refund.');
+      } else {
+        alert('Gagal mendapatkan nomor: ' + (json.error || 'Coba lagi'));
+      }
+    } catch {
+      alert('Gagal: Kesalahan jaringan. Coba buka kembali dari riwayat transaksi.');
     }
   }, [paymentData, selectedProduct, persist]);
 
@@ -312,11 +387,24 @@ export default function NokosPage() {
   const chipActive = 'border-primary bg-primary/10 text-primary ring-1 ring-primary/30';
 
   /* ════════════════════════════════════════════════
+     RESUMING SPINNER
+     ════════════════════════════════════════════════ */
+  if (resuming) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 animate-fade-in">
+        <Loader2 size={40} className="animate-spin text-primary mb-4" />
+        <p className="text-sm text-on-surface-variant font-semibold">Memuat pesanan...</p>
+      </div>
+    );
+  }
+
+  /* ════════════════════════════════════════════════
      NUMBER / OTP STEP
      ════════════════════════════════════════════════ */
   if (showNumberStep) {
     const isDone = smsStatus === 'COMPLETED';
     const isCanceled = smsStatus === 'CANCELED' || smsStatus === 'EXPIRED';
+    const isFailed = smsStatus === 'FAILED';
 
     return (
       <div className="space-y-6 animate-fade-in">
@@ -325,16 +413,22 @@ export default function NokosPage() {
           <ChevronRight size={14} />
           <button onClick={resetAll} className="hover:text-primary transition-colors">Nokos</button>
           <ChevronRight size={14} />
-          <span className="text-primary font-semibold">{isDone ? 'Selesai' : isCanceled ? 'Dibatalkan' : 'Menunggu OTP'}</span>
+          <span className="text-primary font-semibold">{isDone ? 'Selesai' : isCanceled ? 'Dibatalkan' : isFailed ? 'Gagal' : 'Menunggu OTP'}</span>
         </nav>
         <div className="max-w-md mx-auto space-y-6">
           <div className="text-center">
             {isDone && <CheckCircle2 size={56} className="mx-auto mb-3 text-accent-green" />}
             {isCanceled && <XCircle size={56} className="mx-auto mb-3 text-error" />}
-            {!isDone && !isCanceled && <Loader2 size={56} className="mx-auto mb-3 text-primary animate-spin" />}
+            {isFailed && <XCircle size={56} className="mx-auto mb-3 text-error" />}
+            {!isDone && !isCanceled && !isFailed && <Loader2 size={56} className="mx-auto mb-3 text-primary animate-spin" />}
             <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
-              {isDone ? 'Selesai!' : isCanceled ? 'Dibatalkan' : 'Menunggu Kode OTP...'}
+              {isDone ? 'Selesai!' : isCanceled ? 'Dibatalkan' : isFailed ? 'Gagal Mendapatkan Nomor' : 'Menunggu Kode OTP...'}
             </h2>
+            {isFailed && (
+              <p className="text-sm text-error mt-2">
+                Gagal mendapatkan nomor virtual. Pembayaran Anda akan di-refund oleh admin.
+              </p>
+            )}
             {selectedService && selectedCountry && (
               <p className="text-sm text-on-surface-variant mt-1">
                 {selectedService.name} — {selectedCountry.emoji} {selectedCountry.name}
@@ -354,7 +448,7 @@ export default function NokosPage() {
                   {copied === 'phone' ? <CheckCircle2 size={18} className="text-accent-green" /> : <Copy size={18} className="text-on-surface-variant" />}
                 </button>
               </div>
-              {!isDone && !isCanceled && (
+              {!isDone && !isCanceled && !isFailed && (
                 <p className="text-xs text-on-surface-variant mt-2">
                   Gunakan nomor ini untuk mendaftar di {selectedService?.name}. OTP akan muncul otomatis.
                 </p>
@@ -377,7 +471,7 @@ export default function NokosPage() {
             </div>
           )}
 
-          {!isDone && !isCanceled && (
+          {!isDone && !isCanceled && !isFailed && (
             <div className="flex flex-col gap-3">
               {otpCode && (
                 <button onClick={handleFinish} disabled={finishing}
@@ -401,7 +495,7 @@ export default function NokosPage() {
             </div>
           )}
 
-          {(isDone || isCanceled) && (
+          {(isDone || isCanceled || isFailed) && (
             <div className="flex flex-col gap-3">
               <button onClick={resetAll}
                 className="w-full py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all flex items-center justify-center gap-2">

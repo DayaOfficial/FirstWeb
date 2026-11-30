@@ -42,6 +42,12 @@ interface OrderRow {
     smm_remains?: number;
     smm_charge?: number;
     smm_last_check?: string;
+    phone_number?: string;
+    otp_code?: string;
+    smscode_order_id?: number;
+    smscode_status?: string;
+    smscode_error?: string;
+    needs_refund?: boolean;
   } | null;
 }
 
@@ -49,7 +55,7 @@ const MODULES = [
   { value: '', label: 'Semua' },
   { value: 'digiflazz', label: 'Topup Game / Pulsa / Token' },
   { value: 'sprintpedia', label: 'SMM Panel' },
-  { value: 'manual_nokos', label: 'Nokos' },
+  { value: 'nokos', label: 'Nokos' },
   { value: 'manual_app', label: 'App Premium' },
   { value: 'manual_robux', label: 'Robux Vilog' },
 ];
@@ -108,10 +114,10 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
   // Auto-sync SMM order statuses saat halaman dibuka
   useEffect(() => {
     const smmOrders = initialOrders.filter(
-      o => o.module === 'sprintpedia' && 
-           o.payment_status === 'paid' && 
-           ['waiting', 'pending', 'processing'].includes(o.process_status) &&
-           o.provider_ref
+      o => o.module === 'sprintpedia' &&
+        o.payment_status === 'paid' &&
+        ['waiting', 'pending', 'processing'].includes(o.process_status) &&
+        o.provider_ref
     );
     if (smmOrders.length === 0) return;
 
@@ -142,7 +148,7 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
       }
     };
     syncAll();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Manual sync individual order
@@ -549,6 +555,48 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                         {syncingIds.has(order.id) ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                         {syncingIds.has(order.id) ? 'Menyinkronkan...' : 'Cek Status Terbaru'}
                       </button>
+                    )}
+
+                    {/* Nokos-specific details */}
+                    {order.module === 'nokos' && order.meta?.phone_number && (
+                      <div className="col-span-2 bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/15 space-y-2">
+                        <p className="text-[10px] uppercase tracking-wider text-on-surface-variant font-semibold">Detail Nokos</p>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-on-surface-variant">Nomor:</span>
+                          <span className="font-bold text-on-surface font-mono">{order.meta.phone_number}</span>
+                        </div>
+                        {order.meta.otp_code && (
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-on-surface-variant">Kode OTP:</span>
+                            <span className="font-bold text-accent-green font-mono tracking-wider">{order.meta.otp_code}</span>
+                          </div>
+                        )}
+                        {order.meta.smscode_status && (
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-on-surface-variant">Status SMS:</span>
+                            <span className="font-semibold text-on-surface">{order.meta.smscode_status}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Nokos resume — still processing, go back to OTP wait */}
+                    {order.module === 'nokos' && order.payment_status === 'paid' && order.process_status === 'processing' && (
+                      <Link
+                        href={`/nokos?resume=${order.id}`}
+                        className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full gradient-primary text-white text-sm font-semibold shadow-md hover:opacity-90 transition-all"
+                      >
+                        <ShieldCheck size={16} />
+                        Lanjutkan Pesanan Nokos
+                      </Link>
+                    )}
+
+                    {/* Nokos failed — refund notice */}
+                    {order.module === 'nokos' && order.process_status === 'failed' && order.meta?.needs_refund && (
+                      <div className="w-full flex items-center gap-2 px-4 py-3 rounded-xl bg-error/10 border border-error/30 text-xs text-error font-semibold">
+                        <AlertCircle size={14} className="shrink-0" />
+                        Gagal mendapatkan nomor. Pembayaran akan di-refund oleh admin.
+                      </div>
                     )}
 
                     {canResume && (

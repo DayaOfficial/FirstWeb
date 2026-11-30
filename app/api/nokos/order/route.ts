@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createOrder, getOrder, SmsCodeError } from '@/lib/smscode';
+import { createOrder, SmsCodeError } from '@/lib/smscode';
 import { createServiceClient } from '@/lib/supabase/server';
 
 /**
@@ -10,9 +10,10 @@ import { createServiceClient } from '@/lib/supabase/server';
  *
  * Flow:
  * 1. Validasi order DayaMart sudah paid
- * 2. Buat order di SMSCode
+ * 2. Buat order di SMSCode (dengan 3x retry)
  * 3. Simpan smscode_order_id + phone_number di meta order DayaMart
- * 4. Return phone_number ke frontend
+ * 4. Jika gagal semua retry → set process_status = 'failed', uang buyer bisa di-refund manual
+ * 5. Return phone_number ke frontend
  */
 export async function POST(req: Request) {
   const body = await req.json();
@@ -41,9 +42,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Pembayaran belum dikonfirmasi' }, { status: 400 });
   }
 
-  // Cek apakah sudah punya smscode order
+  // Sudah punya SMSCode order → return data yang ada
   if (order.meta?.smscode_order_id) {
-    // Sudah dibuat sebelumnya, kembalikan data yang ada
     return NextResponse.json({
       ok: true,
       smscode_order_id: order.meta.smscode_order_id,
@@ -53,48 +53,80 @@ export async function POST(req: Request) {
     });
   }
 
-  try {
-    const idempotencyKey = `daya-${dayamart_order_id}`;
-    const result = await createOrder({
-      productId: product_id ? Number(product_id) : undefined,
-      catalogProductId: catalog_product_id ? Number(catalog_product_id) : undefined,
-      maxPrice: max_price ? Number(max_price) : undefined,
-      quantity: 1,
-      idempotencyKey,
-    });
+  // Retry up to 3 times
+  const MAX_RETRIES = 3;
+  let lastError = '';
 
-    if (result.failed_count > 0 || result.orders.length === 0) {
-      return NextResponse.json({ error: 'Gagal membuat order SMSCode — tidak ada nomor tersedia' }, { status: 422 });
-    }
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      const idempotencyKey = `daya-${dayamart_order_id}-${attempt}`;
+      const result = await createOrder({
+        productId: product_id ? Number(product_id) : undefined,
+        catalogProductId: catalog_product_id ? Number(catalog_product_id) : undefined,
+        maxPrice: max_price ? Number(max_price) : undefined,
+        quantity: 1,
+        idempotencyKey,
+      });
 
-    const smsOrder = result.orders[0];
+      if (result.failed_count > 0 || result.orders.length === 0) {
+        lastError = 'Tidak ada nomor tersedia';
+        if (attempt < MAX_RETRIES) {
+          await new Promise(r => setTimeout(r, 2000 * attempt));
+          continue;
+        }
+        break;
+      }
 
-    // Update DayaMart order dengan data SMSCode
-    await sb.from('orders').update({
-      process_status: 'processing',
-      meta: {
-        ...(order.meta || {}),
+      const smsOrder = result.orders[0];
+
+      await sb.from('orders').update({
+        process_status: 'processing',
+        meta: {
+          ...(order.meta || {}),
+          smscode_order_id: smsOrder.id,
+          phone_number: smsOrder.phone_number,
+          smscode_status: smsOrder.status,
+          smscode_amount: smsOrder.amount,
+          smscode_product_id: smsOrder.product_id,
+          smscode_expires_at: smsOrder.expires_at,
+        },
+        updated_at: new Date().toISOString(),
+      }).eq('id', order.id);
+
+      return NextResponse.json({
+        ok: true,
         smscode_order_id: smsOrder.id,
         phone_number: smsOrder.phone_number,
-        smscode_status: smsOrder.status,
-        smscode_amount: smsOrder.amount,
-        smscode_product_id: smsOrder.product_id,
-        smscode_expires_at: smsOrder.expires_at,
-      },
-      updated_at: new Date().toISOString(),
-    }).eq('id', order.id);
-
-    return NextResponse.json({
-      ok: true,
-      smscode_order_id: smsOrder.id,
-      phone_number: smsOrder.phone_number,
-      status: smsOrder.status,
-      expires_at: smsOrder.expires_at,
-    });
-  } catch (err) {
-    if (err instanceof SmsCodeError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+        status: smsOrder.status,
+        expires_at: smsOrder.expires_at,
+      });
+    } catch (err) {
+      if (err instanceof SmsCodeError) {
+        lastError = err.message;
+      } else {
+        lastError = (err as Error).message;
+      }
+      if (attempt < MAX_RETRIES) {
+        await new Promise(r => setTimeout(r, 2000 * attempt));
+        continue;
+      }
     }
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
+
+  // Semua retry gagal → tandai order sebagai failed + simpan alasan
+  await sb.from('orders').update({
+    process_status: 'failed',
+    meta: {
+      ...(order.meta || {}),
+      smscode_error: lastError,
+      smscode_failed_at: new Date().toISOString(),
+      needs_refund: true,
+    },
+    updated_at: new Date().toISOString(),
+  }).eq('id', order.id);
+
+  return NextResponse.json({
+    error: `Gagal mendapatkan nomor setelah ${MAX_RETRIES}x percobaan: ${lastError}. Pembayaran Anda tercatat dan akan di-refund oleh admin.`,
+    needs_refund: true,
+  }, { status: 422 });
 }
