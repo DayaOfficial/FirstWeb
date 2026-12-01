@@ -188,9 +188,11 @@ export default function RobuxVilogPage() {
       {/* Payment */}
       {step === 'payment' && (
         <PaymentStep
+          key={state.orderId || 'robux-vilog'}
           orderId={state.orderId}
           qrisUrl={state.qrisUrl}
           qrString={state.qrString}
+          qrImage={state.qrImage}
           testMode={state.testMode}
           amount={price}
           productName={`Robux Vilog — ${selected?.name}`}

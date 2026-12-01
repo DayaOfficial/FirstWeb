@@ -60,7 +60,7 @@ export async function POST(req: Request) {
 
   const { data: byRef } = await sb
     .from('orders')
-    .select('id, order_code, amount, payment_status, module')
+    .select('id, order_code, amount, payment_status, module, meta')
     .eq('payment_ref', txnId)
     .maybeSingle();
 
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
   } else {
     const { data: byMeta } = await sb
       .from('orders')
-      .select('id, order_code, amount, payment_status, module')
+      .select('id, order_code, amount, payment_status, module, meta')
       .contains('meta', { npay_txn_id: txnId })
       .maybeSingle();
 
@@ -81,7 +81,7 @@ export async function POST(req: Request) {
     if (orderCode) {
       const { data: bySumber } = await sb
         .from('orders')
-        .select('id, order_code, amount, payment_status, module')
+        .select('id, order_code, amount, payment_status, module, meta')
         .eq('order_code', orderCode)
         .maybeSingle();
       order = bySumber;
@@ -91,6 +91,16 @@ export async function POST(req: Request) {
   if (!order) {
     console.error('[webhook] Order tidak ditemukan untuk txn:', txnId);
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  if (order.meta?.npay_txn_id && String(order.meta.npay_txn_id) !== String(txnId)) {
+    console.error('[webhook] NPay txnId mismatch:', { expected: order.meta.npay_txn_id, got: txnId });
+    return NextResponse.json({ error: 'Transaction ID tidak sesuai' }, { status: 409 });
+  }
+
+  if (typeof sumber_order === 'string' && sumber_order !== `dayamart-${order.order_code}`) {
+    console.error('[webhook] sumber_order mismatch:', { expected: `dayamart-${order.order_code}`, got: sumber_order });
+    return NextResponse.json({ error: 'Order code tidak sesuai' }, { status: 409 });
   }
 
   if (amount !== undefined && amount !== null) {
@@ -103,6 +113,10 @@ export async function POST(req: Request) {
 
   if (order.payment_status === 'paid') {
     return NextResponse.json({ ok: true, message: 'Sudah dibayar sebelumnya' });
+  }
+
+  if (order.payment_status !== 'pending') {
+    return NextResponse.json({ ok: false, message: `Order berstatus '${order.payment_status}', abaikan` });
   }
 
   const res = await confirmOrderPaid(order.id, { paidAt: paid_at });

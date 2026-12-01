@@ -2,6 +2,8 @@ import { createServiceClient } from '@/lib/supabase/server';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { NextRequest, NextResponse } from 'next/server';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/orders/status?orderId=...
  * Returns payment_status and process_status for an order.

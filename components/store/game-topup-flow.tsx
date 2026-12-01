@@ -301,9 +301,11 @@ export default function GameTopUpFlow({ game, nominals, inputSchema }: GameTopUp
       {/* Step 4: Payment */}
       {state.step === 'payment' && (
         <PaymentStep
+          key={state.orderId || 'game-topup'}
           orderId={state.orderId}
           qrisUrl={state.qrisUrl}
           qrString={state.qrString}
+          qrImage={state.qrImage}
           testMode={state.testMode}
           amount={state.nominal?.price_sell || state.nominal?.price || 0}
           productName={`${game.name} — ${state.nominal?.name}`}

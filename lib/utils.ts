@@ -34,8 +34,17 @@ export function formatShortDate(date: Date | string): string {
 export function generateOrderCode(): string {
   const now = new Date();
   const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-  const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-  return `DM-${dateStr}-${random}`;
+  const bytes = new Uint8Array(4);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const randomHex = Array.from(bytes)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  return `DM-${dateStr}-${randomHex}`;
 }
 
 export function formatWhatsAppDigits(wa: string): string {

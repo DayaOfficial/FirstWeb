@@ -121,9 +121,27 @@ export async function createNPayQris(
 export async function checkNPayPaid(
   creds: NPayCreds,
   txnId: string
-): Promise<{ paid: boolean; status: string | null; paidAt: string | null; error?: string }> {
+): Promise<{
+  paid: boolean;
+  status: string | null;
+  paidAt: string | null;
+  txnId: string | null;
+  sumberOrder: string | null;
+  amount: number | null;
+  baseAmount: number | null;
+  error?: string;
+}> {
   if (!txnId) {
-    return { paid: false, status: null, paidAt: null, error: 'txnId kosong' };
+    return {
+      paid: false,
+      status: null,
+      paidAt: null,
+      txnId: null,
+      sumberOrder: null,
+      amount: null,
+      baseAmount: null,
+      error: 'txnId kosong',
+    };
   }
 
   try {
@@ -133,24 +151,61 @@ export async function checkNPayPaid(
         'X-License-Key': creds.licenseKey,
         'X-Webhook-Secret': creds.webhookSecret,
       },
+      cache: 'no-store',
       signal: AbortSignal.timeout(15000),
     });
 
     const { json } = await readJson(res);
 
-    if (!res.ok) {
-      return { paid: false, status: null, paidAt: null, error: json?.error || `HTTP ${res.status}` };
+    if (!res.ok || json?.ok === false) {
+      return {
+        paid: false,
+        status: null,
+        paidAt: null,
+        txnId: null,
+        sumberOrder: null,
+        amount: null,
+        baseAmount: null,
+        error: json?.error || `HTTP ${res.status}`,
+      };
     }
 
     const d = json?.data || {};
-    const status = d.status || null;
+    const status = typeof d.status === 'string' ? d.status.toLowerCase() : null;
+    const returnedId = d.id ? String(d.id) : null;
+    if (returnedId && returnedId !== String(txnId)) {
+      return {
+        paid: false,
+        status: null,
+        paidAt: null,
+        txnId: returnedId,
+        sumberOrder: d.sumber_order || d.sumber || null,
+        amount: d.amount != null ? Number(d.amount) : null,
+        baseAmount: d.base_amount != null ? Number(d.base_amount) : null,
+        error: 'Transaction ID mismatch',
+      };
+    }
+
     return {
       paid: status === 'paid',
       status,
       paidAt: d.paid_at || null,
+      txnId: returnedId,
+      sumberOrder: d.sumber_order || d.sumber || null,
+      amount: d.amount != null ? Number(d.amount) : null,
+      baseAmount: d.base_amount != null ? Number(d.base_amount) : null,
     };
   } catch (e: any) {
-    return { paid: false, status: null, paidAt: null, error: e?.message || String(e) };
+    return {
+      paid: false,
+      status: null,
+      paidAt: null,
+      txnId: null,
+      sumberOrder: null,
+      amount: null,
+      baseAmount: null,
+      error: e?.message || String(e),
+    };
   }
 }
 

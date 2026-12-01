@@ -305,6 +305,7 @@ export default function ProductCheckoutFlow({
       {/* Step 4: Payment */}
       {state.step === 'payment' && (
         <PaymentStep
+          key={state.orderId || 'product-checkout'}
           orderId={state.orderId}
           qrisUrl={state.qrisUrl}
           qrString={state.qrString}

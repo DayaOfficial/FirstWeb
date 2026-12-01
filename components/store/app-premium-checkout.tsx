@@ -401,6 +401,7 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
       {/* Step 4: Payment */}
       {step === 'payment' && (
         <PaymentStep
+          key={state.orderId || 'app-premium'}
           orderId={state.orderId}
           qrisUrl={state.qrisUrl}
           qrString={state.qrString}
@@ -409,6 +410,9 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
           amount={price}
           productName={`${selectedApp?.name} — ${selectedPlan?.name}`}
           onSuccess={handlePaymentSuccess}
+          onCancel={() => {
+            try { sessionStorage.removeItem('daya_pending_apppremium'); } catch {}
+          }}
           successContent={successView}
         />
       )}

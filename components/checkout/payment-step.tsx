@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { Timer, Download, RefreshCw, HelpCircle, QrCode, CheckCircle2, XCircle, Loader2, AlertCircle, Ban, FlaskConical } from 'lucide-react';
 import { formatRupiah } from '@/lib/utils';
@@ -20,10 +20,33 @@ interface PaymentStepProps {
   successContent?: React.ReactNode;
   /** Callback saat pembayaran berhasil */
   onSuccess?: () => void;
+  /** Callback saat transaksi dibatalkan oleh user */
+  onCancel?: () => void;
 }
 
-export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testMode, amount, totalPayment, productName, expiresAt, successContent, onSuccess }: PaymentStepProps) {
-  const EXPIRE_SECONDS = 10 * 60; // 10 menit default
+function clearAllPendingStorage() {
+  try {
+    sessionStorage.removeItem('daya_pending_checkout');
+    sessionStorage.removeItem('daya_pending_nokos');
+    sessionStorage.removeItem('daya_pending_apppremium');
+  } catch { /* ignore */ }
+}
+
+export default function PaymentStep({
+  orderId,
+  qrisUrl,
+  qrString,
+  qrImage,
+  testMode,
+  amount,
+  totalPayment,
+  productName,
+  expiresAt,
+  successContent,
+  onSuccess,
+  onCancel,
+}: PaymentStepProps) {
+  const EXPIRE_SECONDS = 10 * 60;
   const [timeLeft, setTimeLeft] = useState(() => {
     if (expiresAt) {
       const diff = Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000);
@@ -38,17 +61,49 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
   const [canceling, setCanceling] = useState(false);
   const [simulating, setSimulating] = useState(false);
 
-  // QR string → gambar data URL
-  // Beberapa page tidak meneruskan qrString dari /api/orders/create.
-  // Jika kosong, ambil langsung dari server via /api/orders/resume.
   const [fetchedQr, setFetchedQr] = useState<string | null>(null);
   const [fetchedQrImage, setFetchedQrImage] = useState<string | null>(null);
   const [fetchedTotal, setFetchedTotal] = useState<number | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
-  // qrisUrl lama kadang berisi QR string mentah, bukan URL gambar
-  // qrImage dari NPay adalah data URI PNG — bisa langsung pakai
+  // Refs untuk mencegah race condition antara cancel, polling, dan onSuccess
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const cancelingRef = useRef(false);
+  const terminalRef = useRef(false);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const successFiredForOrderRef = useRef<string | null>(null);
+  const onSuccessRef = useRef(onSuccess);
+  onSuccessRef.current = onSuccess;
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
+  // Reset state bersih setiap kali orderId berubah
+  useEffect(() => {
+    cancelingRef.current = false;
+    terminalRef.current = false;
+    pollAbortRef.current?.abort();
+    setStatus('waiting');
+    setVerifying(false);
+    setVerifyMsg('');
+    setCooldown(0);
+    setCanceling(false);
+    setSimulating(false);
+    setFetchedQr(null);
+    setFetchedQrImage(null);
+    setFetchedTotal(null);
+    setQrError(null);
+    setQrDataUrl(null);
+    if (expiresAt) {
+      const diff = Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000);
+      setTimeLeft(Math.max(0, diff));
+    } else {
+      setTimeLeft(EXPIRE_SECONDS);
+    }
+  }, [orderId, expiresAt]);
+
   const effectiveQrImage = qrImage || fetchedQrImage || null;
   const qrisUrlIsImage = !!qrisUrl && /^(https?:|data:image)/.test(qrisUrl);
   const effectiveQrString = qrString || (!qrisUrlIsImage ? qrisUrl : null) || fetchedQr;
@@ -64,7 +119,13 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
       try {
         const res = await fetch(`/api/orders/resume?orderId=${orderId}`);
         const data = await res.json().catch(() => ({}));
-        if (cancelled) return;
+        if (cancelled || cancelingRef.current || terminalRef.current) return;
+        if (res.status === 410) {
+          terminalRef.current = true;
+          setStatus('expired');
+          setQrLoading(false);
+          return;
+        }
         if (data.qrString || data.qrImage) {
           if (data.qrString) setFetchedQr(data.qrString);
           if (data.qrImage) setFetchedQrImage(data.qrImage);
@@ -85,7 +146,6 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
     return () => { cancelled = true; };
   }, [orderId, testMode, qrString, qrImage, qrisUrl]);
 
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   useEffect(() => {
     if (effectiveQrString) {
       QRCode.toDataURL(effectiveQrString, { width: 280, margin: 2 })
@@ -94,8 +154,23 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
     }
   }, [effectiveQrString]);
 
-  // Nominal yang ditampilkan: totalPayment dari NPay (termasuk fee), atau amount
   const displayAmount = totalPayment || fetchedTotal || amount;
+
+  // Auto-expire handler
+  const handleAutoExpire = useCallback(async () => {
+    if (!orderId || cancelingRef.current || terminalRef.current) return;
+    terminalRef.current = true;
+    pollAbortRef.current?.abort();
+    try {
+      await fetch('/api/orders/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId }),
+      });
+    } catch { /* ignore */ }
+    clearAllPendingStorage();
+    setStatus('expired');
+  }, [orderId]);
 
   // Timer countdown
   useEffect(() => {
@@ -103,7 +178,6 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
     const timer = setInterval(() => {
       setTimeLeft(prev => {
         if (prev <= 1) {
-          // Auto-expire: cancel order
           handleAutoExpire();
           return 0;
         }
@@ -111,8 +185,7 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
       });
     }, 1000);
     return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
+  }, [status, handleAutoExpire]);
 
   // Cooldown timer
   useEffect(() => {
@@ -121,73 +194,105 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
     return () => clearInterval(t);
   }, [cooldown]);
 
-  // Poll status setiap 5 detik — gunakan verify API agar aktif cek ke NPay
+  // Poll status setiap 5 detik + cek status DB langsung saat mount
   useEffect(() => {
     if (!orderId || status !== 'waiting') return;
-    const poll = setInterval(async () => {
+    let unmounted = false;
+
+    const checkOnce = async (checkGateway: boolean) => {
+      if (unmounted || cancelingRef.current || terminalRef.current || statusRef.current !== 'waiting') {
+        return;
+      }
+
+      pollAbortRef.current?.abort();
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+
       try {
-        // Pertama cek DB status (cepat)
-        const statusRes = await fetch(`/api/orders/status?orderId=${orderId}`);
+        const statusRes = await fetch(`/api/orders/status?orderId=${orderId}`, {
+          signal: controller.signal,
+        });
+        if (unmounted || cancelingRef.current || terminalRef.current || statusRef.current !== 'waiting') {
+          return;
+        }
         if (statusRes.ok) {
           const statusData = await statusRes.json();
+          if (cancelingRef.current || terminalRef.current || statusRef.current !== 'waiting') return;
           if (statusData.payment_status === 'paid') { setStatus('success'); return; }
-          if (statusData.payment_status === 'failed') { setStatus('failed'); return; }
-          if (statusData.payment_status === 'expired') { setStatus('expired'); return; }
-          if (statusData.payment_status === 'canceled') { setStatus('canceled'); return; }
+          if (statusData.payment_status === 'failed') { terminalRef.current = true; setStatus('failed'); return; }
+          if (statusData.payment_status === 'expired') { terminalRef.current = true; setStatus('expired'); return; }
+          if (statusData.payment_status === 'canceled') { terminalRef.current = true; setStatus('canceled'); return; }
         }
 
-        // Jika masih pending, aktif cek ke NPay via verify
-        const verifyRes = await fetch(`/api/orders/verify?orderId=${orderId}`);
+        if (!checkGateway || testMode) return;
+
+        const verifyRes = await fetch(`/api/orders/verify?orderId=${orderId}`, {
+          signal: controller.signal,
+        });
+        if (unmounted || cancelingRef.current || terminalRef.current || statusRef.current !== 'waiting') {
+          return;
+        }
         if (verifyRes.ok) {
           const verifyData = await verifyRes.json();
-          if (verifyData.paid) { setStatus('success'); return; }
+          if (cancelingRef.current || terminalRef.current || statusRef.current !== 'waiting') return;
+          if (verifyData.payment_status === 'canceled') { terminalRef.current = true; setStatus('canceled'); return; }
+          if (verifyData.payment_status === 'expired') { terminalRef.current = true; setStatus('expired'); return; }
+          if (verifyData.paid === true && verifyData.payment_status === 'paid') {
+            setStatus('success');
+            return;
+          }
         }
       } catch {
-        // ignore polling errors
+        // ignore abort/network errors during polling
       }
-    }, 5000);
-    return () => clearInterval(poll);
-  }, [orderId, status]);
+    };
 
-  // Trigger onSuccess callback
+    // Cek DB cepat saat mount (tanpa trigger gateway), lalu polling penuh tiap 5 detik
+    checkOnce(false);
+    const poll = setInterval(() => checkOnce(true), 5000);
+    return () => {
+      unmounted = true;
+      pollAbortRef.current?.abort();
+      clearInterval(poll);
+    };
+  }, [orderId, status, testMode]);
+
+  // Trigger onSuccess maksimal SEKALI per orderId dan TIDAK pernah saat sedang/sudah dibatalkan
   useEffect(() => {
-    if (status === 'success' && onSuccess) onSuccess();
-  }, [status, onSuccess]);
+    if (
+      status === 'success' &&
+      orderId &&
+      !cancelingRef.current &&
+      !terminalRef.current &&
+      successFiredForOrderRef.current !== orderId &&
+      onSuccessRef.current
+    ) {
+      successFiredForOrderRef.current = orderId;
+      onSuccessRef.current();
+    }
+  }, [status, orderId]);
 
-  // Clear sessionStorage when payment reaches terminal state
+  // Clear sessionStorage saat terminal state
   useEffect(() => {
     if (['success', 'failed', 'expired', 'canceled'].includes(status)) {
-      try {
-        sessionStorage.removeItem('daya_pending_checkout');
-        sessionStorage.removeItem('daya_pending_nokos');
-        sessionStorage.removeItem('daya_pending_apppremium');
-      } catch { /* ignore */ }
+      clearAllPendingStorage();
     }
   }, [status]);
 
-  // Auto-expire handler
-  const handleAutoExpire = useCallback(async () => {
-    if (!orderId) return;
-    try {
-      await fetch('/api/orders/cancel', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId }),
-      });
-    } catch { /* ignore */ }
-    setStatus('expired');
-  }, [orderId]);
-
-  // Verifikasi pembayaran — panggil verify API (Pakasir transactiondetail)
+  // Verifikasi pembayaran manual
   const handleVerify = useCallback(async () => {
-    if (!orderId || verifying || cooldown > 0 || status !== 'waiting') return;
+    if (!orderId || verifying || cancelingRef.current || terminalRef.current || cooldown > 0 || statusRef.current !== 'waiting') return;
     setVerifying(true);
     setVerifyMsg('');
     try {
       const res = await fetch(`/api/orders/verify?orderId=${orderId}`);
+      if (cancelingRef.current || terminalRef.current) return;
       if (res.ok) {
         const data = await res.json();
-        if (data.paid) {
+        if (data.payment_status === 'canceled') {
+          terminalRef.current = true;
+          setStatus('canceled');
+        } else if (data.paid === true && data.payment_status === 'paid') {
           setStatus('success');
           setVerifyMsg('');
         } else {
@@ -200,13 +305,20 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
       setVerifyMsg('Terjadi kesalahan jaringan. Coba lagi.');
     }
     setVerifying(false);
-    setCooldown(10); // 10 detik cooldown
-  }, [orderId, verifying, cooldown, status]);
+    setCooldown(10);
+  }, [orderId, verifying, cooldown]);
 
-  // Cancel handler
+  // Cancel handler — kunci polling SEBELUM dialog/network agar tidak terjadi race dengan verify
   const handleCancel = useCallback(async () => {
-    if (!orderId || canceling || status !== 'waiting') return;
-    if (!confirm('Yakin ingin membatalkan transaksi ini?')) return;
+    if (!orderId || canceling || cancelingRef.current || statusRef.current !== 'waiting') return;
+    cancelingRef.current = true;
+    pollAbortRef.current?.abort();
+
+    if (!confirm('Yakin ingin membatalkan transaksi ini?')) {
+      cancelingRef.current = false;
+      return;
+    }
+
     setCanceling(true);
     try {
       const res = await fetch('/api/orders/cancel', {
@@ -215,20 +327,38 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
         body: JSON.stringify({ orderId }),
       });
       if (res.ok) {
+        terminalRef.current = true;
+        clearAllPendingStorage();
         setStatus('canceled');
+        onCancelRef.current?.();
       } else {
         const data = await res.json().catch(() => ({}));
-        alert(data.error || 'Gagal membatalkan');
+        const stRes = await fetch(`/api/orders/status?orderId=${orderId}`).catch(() => null);
+        const st = stRes?.ok ? await stRes.json().catch(() => null) : null;
+        if (st?.payment_status === 'canceled') {
+          terminalRef.current = true;
+          clearAllPendingStorage();
+          setStatus('canceled');
+          onCancelRef.current?.();
+        } else if (st?.payment_status === 'expired') {
+          terminalRef.current = true;
+          clearAllPendingStorage();
+          setStatus('expired');
+        } else {
+          cancelingRef.current = false;
+          alert(data.error || 'Gagal membatalkan');
+        }
       }
     } catch {
+      cancelingRef.current = false;
       alert('Gagal: kesalahan jaringan');
     }
     setCanceling(false);
-  }, [orderId, canceling, status]);
+  }, [orderId, canceling]);
 
-  // Simulate payment handler (test mode only)
+  // Simulate payment handler (test mode owner only)
   const handleSimulate = useCallback(async () => {
-    if (!orderId || simulating || status !== 'waiting') return;
+    if (!orderId || simulating || cancelingRef.current || terminalRef.current || statusRef.current !== 'waiting') return;
     setSimulating(true);
     try {
       const res = await fetch('/api/orders/simulate-paid', {
@@ -246,7 +376,7 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
       alert('Gagal: kesalahan jaringan');
     }
     setSimulating(false);
-  }, [orderId, simulating, status]);
+  }, [orderId, simulating]);
 
   // Download QR handler
   const handleDownloadQR = useCallback(() => {
@@ -256,32 +386,13 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
     a.href = src;
     a.download = `QRIS-${orderId || 'payment'}.png`;
     a.click();
-  }, [qrDataUrl, qrisUrl, qrisUrlIsImage, orderId]);
+  }, [qrDataUrl, effectiveQrImage, qrisUrl, qrisUrlIsImage, orderId]);
 
   const minutes = Math.floor(timeLeft / 60);
   const seconds = timeLeft % 60;
   const isLow = timeLeft < 120;
 
-  // Fetch owner WA when payment succeeds
-  const [ownerWa, setOwnerWa] = useState('');
-  const [formatCopied, setFormatCopied] = useState(false);
-  useEffect(() => {
-    if (status === 'success') {
-      fetch('/api/store/contact')
-        .then(r => r.ok ? r.json() : {})
-        .then((s: any) => setOwnerWa(s.owner_wa || '087800001232'))
-        .catch(() => {});
-    }
-  }, [status]);
-
-  const formatText = `Halo kak, saya sudah bayar untuk:\n📦 Produk: ${productName}\n💰 Total: Rp ${displayAmount.toLocaleString('id-ID')}\n🆔 Order ID: ${orderId || '-'}\n\nMohon diproses ya, terima kasih! 🙏`;
-
-  const waLink = ownerWa
-    ? `https://wa.me/${ownerWa.replace(/^0/, '62').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(formatText)}`
-    : '';
-
   if (status === 'success') {
-    // Custom success content (e.g. Nokos format teks)
     if (successContent) return <>{successContent}</>;
 
     return (
@@ -350,7 +461,6 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
         </div>
 
         <div className="bg-white p-4 rounded-lg border-2 border-primary-container/20 shadow-inner mb-6">
-          {/* Prioritas: QR dari string (dirender jadi gambar) → qrImage NPay (data URI) → qrisUrl (gambar langsung) → placeholder */}
           {qrDataUrl ? (
             <img src={qrDataUrl} alt="QRIS" className="w-64 h-64 object-contain" />
           ) : effectiveQrImage ? (
@@ -391,7 +501,6 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
           <p className="text-xs text-on-surface-variant mt-1">{productName}</p>
         </div>
 
-        {/* Verification message */}
         {verifyMsg && (
           <div className="w-full flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl mb-4 animate-fade-in">
             <AlertCircle size={16} className="text-amber-600 shrink-0" />
@@ -400,11 +509,10 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
         )}
 
         <div className="flex flex-col gap-3 w-full">
-          {/* Simulasi Bayar (test mode only) */}
           {testMode && (
             <button
               onClick={handleSimulate}
-              disabled={simulating}
+              disabled={simulating || canceling}
               className="w-full py-3 px-6 rounded-full bg-amber-500 text-white font-semibold text-sm shadow-md hover:bg-amber-600 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {simulating ? <Loader2 size={16} className="animate-spin" /> : <FlaskConical size={16} />}
@@ -423,7 +531,7 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
             )}
             <button
               onClick={handleVerify}
-              disabled={verifying || cooldown > 0}
+              disabled={verifying || canceling || cooldown > 0}
               className="flex-1 py-3 px-6 rounded-full border-2 border-pink-500 text-pink-500 font-semibold text-sm hover:bg-pink-500/10 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {verifying ? (
@@ -436,10 +544,9 @@ export default function PaymentStep({ orderId, qrisUrl, qrString, qrImage, testM
             </button>
           </div>
 
-          {/* Tombol Batal */}
           <button
             onClick={handleCancel}
-            disabled={canceling}
+            disabled={canceling || simulating}
             className="w-full py-3 px-6 rounded-full border-2 border-red-400 text-red-500 font-semibold text-sm hover:bg-red-50 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {canceling ? <Loader2 size={16} className="animate-spin" /> : <Ban size={16} />}

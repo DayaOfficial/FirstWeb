@@ -21,7 +21,7 @@ export async function POST(req: Request) {
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, payment_status, user_id')
+    .select('id, payment_status, process_status, user_id, provider_ref, meta')
     .eq('id', orderId)
     .single();
 
@@ -36,6 +36,12 @@ export async function POST(req: Request) {
   if (order.payment_status !== 'pending') {
     return NextResponse.json({
       error: `Tidak bisa membatalkan — status saat ini: ${order.payment_status}`,
+    }, { status: 400 });
+  }
+
+  if (order.process_status === 'success' || order.provider_ref || order.meta?.smscode_order_id) {
+    return NextResponse.json({
+      error: 'Pesanan sudah diproses dan tidak dapat dibatalkan',
     }, { status: 400 });
   }
 

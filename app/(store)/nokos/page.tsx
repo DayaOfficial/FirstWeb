@@ -99,13 +99,13 @@ function NokosPage() {
       if (raw) {
         const p = JSON.parse(raw);
         if (p.paymentData?.orderId) {
-          setPaymentData(p.paymentData);
-          setSelectedService(p.selectedService);
-          setSelectedCountry(p.selectedCountry);
-          setSelectedProduct(p.selectedProduct);
-          if (p.smsErrorMsg) setSmsErrorMsg(p.smsErrorMsg);
-          if (p.numberObtainedAt) setNumberObtainedAt(Number(p.numberObtainedAt));
           if (p.step === 'number' || p.step === 'done') {
+            setPaymentData(p.paymentData);
+            setSelectedService(p.selectedService);
+            setSelectedCountry(p.selectedCountry);
+            setSelectedProduct(p.selectedProduct);
+            if (p.smsErrorMsg) setSmsErrorMsg(p.smsErrorMsg);
+            if (p.numberObtainedAt) setNumberObtainedAt(Number(p.numberObtainedAt));
             setPhoneNumber(p.phoneNumber || '');
             setOtpCode(p.otpCode || '');
             const status = p.smsStatus || 'ACTIVE';
@@ -115,7 +115,25 @@ function NokosPage() {
               setPollingActive(true);
             }
           } else {
-            setShowPayment(true);
+            // Pastikan order pending di sessionStorage belum dibatalkan / kedaluwarsa sebelum ditampilkan kembali
+            fetch(`/api/orders/status?orderId=${p.paymentData.orderId}`)
+              .then(r => (r.ok ? r.json() : null))
+              .then(st => {
+                if (!st || ['canceled', 'expired', 'failed'].includes(st.payment_status)) {
+                  sessionStorage.removeItem('daya_pending_nokos');
+                  return;
+                }
+                setPaymentData(p.paymentData);
+                setSelectedService(p.selectedService);
+                setSelectedCountry(p.selectedCountry);
+                setSelectedProduct(p.selectedProduct);
+                if (p.smsErrorMsg) setSmsErrorMsg(p.smsErrorMsg);
+                if (p.numberObtainedAt) setNumberObtainedAt(Number(p.numberObtainedAt));
+                setShowPayment(true);
+              })
+              .catch(() => {
+                sessionStorage.removeItem('daya_pending_nokos');
+              });
           }
         }
       }
@@ -321,7 +339,7 @@ function NokosPage() {
         qrString: data.qrString || null,
         qrImage: data.qrImage || null,
         testMode: data.testMode || false,
-        amount: product.sell_price,
+        amount: data.amount ?? product.sell_price,
         totalPayment: data.totalPayment || null,
         expiresAt: data.expiresAt || null,
         productName,
@@ -343,16 +361,6 @@ function NokosPage() {
     const catalogProductId = selectedProduct?.catalog_product_id ?? paymentData.catalogProductId;
     const maxPrice = selectedProduct?.cost_price ?? paymentData.costPrice;
 
-    if (!catalogProductId) {
-      const errText = 'Data produk tidak ditemukan setelah refresh. Silakan cek Riwayat Transaksi atau hubungi WhatsApp Owner.';
-      setSmsErrorMsg(errText);
-      setSmsStatus('FAILED');
-      setShowPayment(false);
-      setShowNumberStep(true);
-      persist({ step: 'number', smsStatus: 'FAILED', smsErrorMsg: errText });
-      return;
-    }
-
     creatingOrderRef.current = true;
     try {
       const res = await fetch('/api/nokos/order', {
@@ -360,7 +368,7 @@ function NokosPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dayamart_order_id: paymentData.orderId,
-          catalog_product_id: catalogProductId,
+          ...(catalogProductId ? { catalog_product_id: catalogProductId } : {}),
           ...(maxPrice ? { max_price: maxPrice } : {}),
         }),
       });
@@ -718,6 +726,7 @@ function NokosPage() {
           <span className="text-primary font-semibold">Pembayaran</span>
         </nav>
         <PaymentStep
+          key={paymentData.orderId}
           orderId={paymentData.orderId}
           qrisUrl={null}
           qrString={paymentData.qrString}
@@ -728,6 +737,9 @@ function NokosPage() {
           productName={paymentData.productName}
           expiresAt={paymentData.expiresAt}
           onSuccess={handlePaymentSuccess}
+          onCancel={() => {
+            try { sessionStorage.removeItem('daya_pending_nokos'); } catch {}
+          }}
           successContent={
             <div className="max-w-md mx-auto text-center py-12 animate-fade-in space-y-5">
               <Loader2 size={56} className="mx-auto text-primary animate-spin" />

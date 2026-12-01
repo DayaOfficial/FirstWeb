@@ -114,6 +114,7 @@ export default function ResumePembayaranPage() {
       </div>
 
       <PaymentStep
+        key={orderData.orderId}
         orderId={orderData.orderId}
         qrisUrl={null}
         qrString={orderData.qrString}

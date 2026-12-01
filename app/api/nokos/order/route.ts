@@ -25,7 +25,7 @@ export async function POST(req: Request) {
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, user_id, payment_status, process_status, meta, module')
+    .select('id, user_id, payment_status, process_status, paid_at, payment_ref, payment_method, meta, module')
     .eq('id', dayamart_order_id)
     .single();
 
@@ -41,11 +41,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Order ini bukan pesanan Nokos' }, { status: 400 });
   }
 
-  if (order.payment_status !== 'paid') {
-    return NextResponse.json({ error: 'Pembayaran belum dikonfirmasi' }, { status: 400 });
+  if (order.payment_status !== 'paid' || order.process_status === 'canceled' || !order.paid_at) {
+    return NextResponse.json({ error: 'Pembayaran belum dikonfirmasi atau pesanan dibatalkan' }, { status: 400 });
   }
 
   const currentMeta = (order.meta || {}) as Record<string, any>;
+
+  if (order.payment_method !== 'test_mode' && !order.payment_ref && !currentMeta.npay_txn_id) {
+    return NextResponse.json({ error: 'Referensi pembayaran NPay tidak valid' }, { status: 400 });
+  }
 
   // Sudah punya SMSCode order → return data yang ada
   if (currentMeta.smscode_order_id) {

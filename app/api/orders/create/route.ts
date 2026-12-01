@@ -299,14 +299,14 @@ export async function POST(req: Request) {
       const npay = await getNPay();
       const r = await createNPayQris(npay, orderCode, serverAmount);
 
-      if (r.ok && (r.qrString || r.qrImage)) {
+      if (r.ok && r.txnId && (r.qrString || r.qrImage)) {
         qrString = r.qrString;
         qrImage = r.qrImage;
         npayExpiresAt = r.expiredAt;
         totalPayment = r.totalPayment;
 
         await serviceSupabase.from('orders').update({
-          payment_ref: r.txnId || orderCode,
+          payment_ref: r.txnId,
           qris_url: qrString || qrImage,
           ...(npayExpiresAt ? { expires_at: npayExpiresAt } : {}),
           meta: {
@@ -320,7 +320,7 @@ export async function POST(req: Request) {
           },
         }).eq('id', order.id);
       } else {
-        npayError = r.error || 'QR tidak diterima dari NPay';
+        npayError = r.error || 'QR/Transaction ID tidak valid dari NPay';
         await serviceSupabase.from('orders').update({
           meta: { ...meta, npay_error: npayError },
         }).eq('id', order.id);

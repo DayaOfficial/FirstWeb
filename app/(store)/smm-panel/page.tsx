@@ -319,6 +319,7 @@ export default function SMMPanelPage() {
           </div>
         </div>
         <PaymentStep
+          key={state.orderId || 'smm-panel'}
           orderId={state.orderId}
           qrisUrl={state.qrisUrl}
           qrString={state.qrString}
