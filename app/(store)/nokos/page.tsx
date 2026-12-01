@@ -570,9 +570,10 @@ function NokosPage() {
      NUMBER / OTP STEP
      ════════════════════════════════════════════════ */
   if (showNumberStep) {
-    const isDone = smsStatus === 'COMPLETED';
-    const isCanceled = smsStatus === 'CANCELED' || smsStatus === 'EXPIRED';
-    const isFailed = smsStatus === 'FAILED';
+    const normStatus = (smsStatus || '').toUpperCase();
+    const isDone = normStatus === 'COMPLETED';
+    const isCanceled = normStatus === 'CANCELED' || normStatus === 'CANCELLED' || normStatus === 'EXPIRED';
+    const isFailed = normStatus === 'FAILED';
 
     return (
       <div className="space-y-6 animate-fade-in">
@@ -740,6 +741,36 @@ function NokosPage() {
           onCancel={() => {
             try { sessionStorage.removeItem('daya_pending_nokos'); } catch {}
           }}
+          failureContent={(payStatus) => (
+            <div className="max-w-md mx-auto text-center py-10 animate-fade-in space-y-5">
+              <XCircle size={56} className="mx-auto text-error" />
+              <div className="space-y-1">
+                <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
+                  {payStatus === 'expired' ? 'Waktu Habis' : payStatus === 'canceled' ? 'Transaksi Dibatalkan' : 'Pembayaran Gagal'}
+                </h2>
+                <p className="text-xs text-on-surface-variant">{paymentData.productName}</p>
+              </div>
+              <NokosSupportNotice
+                variant={payStatus}
+                ownerWa={ownerWa}
+                orderCode={paymentData.orderCode}
+                orderId={paymentData.orderId}
+                productName={paymentData.productName}
+                amount={paymentData.amount}
+              />
+              <div className="flex flex-col gap-3">
+                <button
+                  onClick={resetAll}
+                  className="w-full py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all"
+                >
+                  Pesan Lagi
+                </button>
+                <Link href="/profil" className="text-sm text-primary font-semibold hover:underline">
+                  Lihat Riwayat Transaksi →
+                </Link>
+              </div>
+            </div>
+          )}
           successContent={
             <div className="max-w-md mx-auto text-center py-12 animate-fade-in space-y-5">
               <Loader2 size={56} className="mx-auto text-primary animate-spin" />

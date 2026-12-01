@@ -18,6 +18,8 @@ interface PaymentStepProps {
   expiresAt?: string | null;
   /** Custom success render — jika di-set, tampilkan ini bukan default success screen */
   successContent?: React.ReactNode;
+  /** Custom render saat expired / failed / canceled */
+  failureContent?: (status: 'expired' | 'failed' | 'canceled') => React.ReactNode;
   /** Callback saat pembayaran berhasil */
   onSuccess?: () => void;
   /** Callback saat transaksi dibatalkan oleh user */
@@ -43,6 +45,7 @@ export default function PaymentStep({
   productName,
   expiresAt,
   successContent,
+  failureContent,
   onSuccess,
   onCancel,
 }: PaymentStepProps) {
@@ -409,6 +412,8 @@ export default function PaymentStep({
   }
 
   if (status === 'expired' || status === 'failed' || status === 'canceled') {
+    if (failureContent) return <>{failureContent(status)}</>;
+
     return (
       <div className="max-w-md mx-auto text-center py-12 animate-fade-in">
         <XCircle size={64} className="mx-auto mb-4 text-error" />

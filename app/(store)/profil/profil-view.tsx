@@ -594,36 +594,47 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                       </div>
                     )}
 
-                    {/* Nokos resume — still processing, go back to OTP wait */}
-                    {order.module === 'nokos' && order.payment_status === 'paid' && order.process_status === 'processing' && (
-                      <Link
-                        href={`/nokos?resume=${order.id}`}
-                        className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full gradient-primary text-white text-sm font-semibold shadow-md hover:opacity-90 transition-all"
-                      >
-                        <ShieldCheck size={16} />
-                        Lanjutkan Pesanan Nokos
-                      </Link>
-                    )}
+                    {/* Nokos resume / failed / canceled / expired */}
+                    {order.module === 'nokos' && order.payment_status === 'paid' && (() => {
+                      const smsUpper = String(order.meta?.smscode_status || '').toUpperCase();
+                      const isNokosFailed = order.process_status === 'failed' || smsUpper === 'FAILED' || Boolean(order.meta?.needs_refund && !order.meta?.otp_code && order.process_status !== 'canceled');
+                      const isNokosCanceled = order.process_status === 'canceled' || order.process_status === 'expired' || smsUpper === 'CANCELED' || smsUpper === 'CANCELLED' || smsUpper === 'EXPIRED';
 
-                    {/* Nokos failed / canceled — refund or owner assistance guidance */}
-                    {order.module === 'nokos' && order.payment_status === 'paid' && (order.process_status === 'failed' || order.process_status === 'canceled') && (
-                      <NokosSupportNotice
-                        variant={
-                          order.process_status === 'failed'
-                            ? 'failed'
-                            : order.meta?.smscode_status === 'EXPIRED'
-                            ? 'expired'
-                            : 'canceled'
-                        }
-                        ownerWa={ownerWa}
-                        orderCode={order.order_code}
-                        orderId={order.id}
-                        productName={order.product_name}
-                        amount={order.amount}
-                        phoneNumber={order.meta?.phone_number}
-                        errorDetail={order.process_status === 'failed' ? order.meta?.smscode_error : undefined}
-                      />
-                    )}
+                      if (isNokosFailed || isNokosCanceled) {
+                        return (
+                          <NokosSupportNotice
+                            variant={
+                              isNokosFailed && !isNokosCanceled
+                                ? 'failed'
+                                : smsUpper === 'EXPIRED' || order.process_status === 'expired'
+                                ? 'expired'
+                                : 'canceled'
+                            }
+                            ownerWa={ownerWa}
+                            orderCode={order.order_code}
+                            orderId={order.id}
+                            productName={order.product_name}
+                            amount={order.amount}
+                            phoneNumber={order.meta?.phone_number}
+                            errorDetail={isNokosFailed ? order.meta?.smscode_error : undefined}
+                          />
+                        );
+                      }
+
+                      if (order.process_status === 'processing') {
+                        return (
+                          <Link
+                            href={`/nokos?resume=${order.id}`}
+                            className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full gradient-primary text-white text-sm font-semibold shadow-md hover:opacity-90 transition-all"
+                          >
+                            <ShieldCheck size={16} />
+                            Lanjutkan Pesanan Nokos
+                          </Link>
+                        );
+                      }
+
+                      return null;
+                    })()}
 
                     {canResume && (
                       <Link
