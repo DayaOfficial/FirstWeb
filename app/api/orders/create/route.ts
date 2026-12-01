@@ -1,107 +1,273 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
 import { getSettings, getNPay } from '@/lib/server-config';
-import { NextResponse } from 'next/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
+import { getLiveSmmServices } from '@/lib/sprint-catalog';
+import { getProducts } from '@/lib/smscode';
 import { generateOrderCode } from '@/lib/utils';
 import { createNPayQris } from '@/lib/npay';
+import { NextResponse } from 'next/server';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(req: Request) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
 
-  if (!user) {
-    return NextResponse.json({ error: 'Silakan login terlebih dahulu' }, { status: 401 });
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Payload tidak valid' }, { status: 400 });
   }
 
-  const body = await req.json();
   const {
     product_id,
+    plan_id,
     product_name,
     target_input,
     nominal_code,
     nominal_name,
-    amount,
     quantity: rawQuantity,
-    duration,
     buyer_name,
     buyer_phone,
+    module_hint,
+    nokos_country_id,
+    nokos_platform_id,
+    nokos_operator_id,
+    nokos_catalog_product_id,
   } = body;
-
-  // SMM orders pass actual quantity (e.g. 5000); default to 1 for non-SMM
-  const quantity = Number(rawQuantity) || 1;
-
-  if (!amount || amount <= 0) {
-    return NextResponse.json({ error: 'Jumlah pembayaran tidak valid' }, { status: 400 });
-  }
-
-  if (amount < 500) {
-    return NextResponse.json({ error: 'Minimum pembayaran QRIS adalah Rp 500' }, { status: 400 });
-  }
 
   const serviceSupabase = createServiceClient();
   const orderCode = generateOrderCode();
 
-  // Ambil info produk jika product_id ada
   let module = 'manual';
-  let resolvedProductName = product_name || nominal_name || 'Produk Digital';
+  let resolvedProductName = typeof product_name === 'string' && product_name.trim()
+    ? product_name.trim().slice(0, 140)
+    : (typeof nominal_name === 'string' && nominal_name.trim() ? nominal_name.trim().slice(0, 140) : 'Produk Digital');
+  let resolvedProductId: string | null = null;
+  let quantity = 1;
+  let serverAmount = 0;
+  const meta: Record<string, any> = {};
 
-  if (product_id && !product_id.startsWith('fallback-')) {
-    // Validate UUID format before querying
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (uuidRegex.test(product_id)) {
-      const { data: product } = await serviceSupabase
-        .from('products')
-        .select('name, module, provider_code')
-        .eq('id', product_id)
-        .single();
+  // 1. NOKOS: harga wajib dihitung ulang dari katalog SMSCode + markup server
+  if (module_hint === 'nokos') {
+    const countryId = Number(nokos_country_id);
+    const platformId = Number(nokos_platform_id);
+    const catalogProductId = Number(nokos_catalog_product_id);
+    const operatorId =
+      nokos_operator_id !== undefined && nokos_operator_id !== null && nokos_operator_id !== ''
+        ? Number(nokos_operator_id)
+        : undefined;
 
-      if (product) {
-        module = product.module;
-        resolvedProductName = product_name || product.name;
+    if (!Number.isFinite(countryId) || !Number.isFinite(platformId) || !Number.isFinite(catalogProductId)) {
+      return NextResponse.json({ error: 'Parameter produk Nokos tidak lengkap' }, { status: 400 });
+    }
+
+    let rawProducts;
+    try {
+      rawProducts = await getProducts({
+        countryId,
+        platformId,
+        ...(operatorId !== undefined && Number.isFinite(operatorId) ? { operatorId } : {}),
+        limit: 100,
+      });
+    } catch (err: any) {
+      return NextResponse.json({ error: 'Gagal memuat harga Nokos: ' + (err?.message || 'Error') }, { status: 502 });
+    }
+
+    const matched = rawProducts.find(p => Number(p.catalog_product_id) === catalogProductId);
+    if (!matched) {
+      return NextResponse.json({ error: 'Produk Nokos tidak ditemukan atau tidak tersedia' }, { status: 404 });
+    }
+    if (matched.available <= 0) {
+      return NextResponse.json({ error: 'Stok nomor Nokos saat ini kosong' }, { status: 400 });
+    }
+
+    const settings = await getSettings(['nokos_markup_pct', 'nokos_markup_flat']);
+    const markupPct = Number(settings.nokos_markup_pct || '0');
+    const markupFlat = Number(settings.nokos_markup_flat || '0');
+    let calcPrice = Number(matched.price);
+    if (markupPct > 0) calcPrice = Math.ceil(calcPrice * (1 + markupPct / 100));
+    calcPrice += markupFlat;
+
+    module = 'nokos';
+    quantity = 1;
+    serverAmount = calcPrice;
+    meta.nokos_country_id = countryId;
+    meta.nokos_platform_id = platformId;
+    if (operatorId !== undefined) meta.nokos_operator_id = operatorId;
+    meta.smscode_catalog_product_id = matched.catalog_product_id;
+    meta.smscode_max_price = matched.price;
+    meta.nokos_server_locked = true;
+  }
+  // 2. PRODUK DATABASE (UUID product_id)
+  else if (typeof product_id === 'string' && UUID_REGEX.test(product_id)) {
+    const { data: product, error: prodErr } = await serviceSupabase
+      .from('products')
+      .select('id, name, module, category, price_sell, provider_code, is_active, min_qty, max_qty')
+      .eq('id', product_id)
+      .single();
+
+    if (prodErr || !product) {
+      return NextResponse.json({ error: 'Produk tidak ditemukan' }, { status: 404 });
+    }
+    if (!product.is_active) {
+      return NextResponse.json({ error: 'Produk sedang tidak aktif' }, { status: 400 });
+    }
+
+    module = product.module || 'manual';
+    resolvedProductId = product.id;
+
+    if (module === 'manual_app' || product.category === 'app_premium') {
+      const { data: plans } = await serviceSupabase
+        .from('product_plans')
+        .select('id, plan_name, price, stock, is_active')
+        .eq('product_id', product.id)
+        .eq('is_active', true);
+
+      if (plans && plans.length > 0) {
+        if (!plan_id || typeof plan_id !== 'string' || !UUID_REGEX.test(plan_id)) {
+          return NextResponse.json({ error: 'Silakan pilih plan aplikasi terlebih dahulu' }, { status: 400 });
+        }
+        const selectedPlan = plans.find((pl: any) => pl.id === plan_id);
+        if (!selectedPlan) {
+          return NextResponse.json({ error: 'Plan tidak ditemukan atau tidak aktif' }, { status: 404 });
+        }
+        if (selectedPlan.stock === 0) {
+          return NextResponse.json({ error: 'Stok plan ini sudah habis' }, { status: 400 });
+        }
+        serverAmount = Number(selectedPlan.price);
+        resolvedProductName = `${product.name} — ${selectedPlan.plan_name}`;
+        meta.plan_id = selectedPlan.id;
+      } else {
+        serverAmount = Number(product.price_sell);
+        resolvedProductName = product.name;
       }
+      quantity = 1;
+    } else if (module === 'digiflazz') {
+      if (!product.provider_code) {
+        return NextResponse.json({ error: 'Kode SKU produk belum lengkap' }, { status: 400 });
+      }
+      quantity = 1;
+      serverAmount = Number(product.price_sell);
+      resolvedProductName = product.name;
+      meta.buyer_sku_code = product.provider_code;
+      meta.customer_no = typeof target_input === 'string' ? target_input.trim() : '';
+      if (!meta.customer_no) {
+        return NextResponse.json({ error: 'Nomor tujuan wajib diisi' }, { status: 400 });
+      }
+    } else if (module === 'sprintpedia') {
+      const qty = Math.floor(Number(rawQuantity) || 0);
+      const minQty = Number(product.min_qty) || 10;
+      const maxQty = Number(product.max_qty) || 100000;
+      if (!Number.isFinite(qty) || qty < minQty || qty > maxQty) {
+        return NextResponse.json({ error: `Jumlah harus antara ${minQty} - ${maxQty}` }, { status: 400 });
+      }
+      if (!target_input || !String(target_input).trim()) {
+        return NextResponse.json({ error: 'Link / username target wajib diisi' }, { status: 400 });
+      }
+      quantity = qty;
+      serverAmount = Math.round((Number(product.price_sell) / 1000) * qty);
+      resolvedProductName = `${product.name} (${qty.toLocaleString()})`;
+      meta.smm_provider_code = product.provider_code;
+      meta.smm_quantity = qty;
+      meta.smm_service_name = product.name;
+    } else if (module === 'manual_robux') {
+      if (!target_input || !String(target_input).trim()) {
+        return NextResponse.json({ error: 'Data akun Roblox wajib diisi' }, { status: 400 });
+      }
+      quantity = 1;
+      serverAmount = Number(product.price_sell);
+      resolvedProductName = `Robux Vilog — ${product.name}`;
+    } else {
+      const qty = Math.max(1, Math.min(100, Math.floor(Number(rawQuantity) || 1)));
+      quantity = qty;
+      serverAmount = Number(product.price_sell) * qty;
+      resolvedProductName = product.name;
     }
   }
+  // 3. SMM LIVE-FETCH (tanpa product_id UUID, pakai SprintPedia service ID di nominal_code)
+  else if (!product_id && nominal_code && typeof product_name === 'string' && product_name.includes('SMM')) {
+    const qty = Math.floor(Number(rawQuantity) || 0);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return NextResponse.json({ error: 'Jumlah order SMM tidak valid' }, { status: 400 });
+    }
+    if (!target_input || !String(target_input).trim()) {
+      return NextResponse.json({ error: 'Link / username target wajib diisi' }, { status: 400 });
+    }
 
-  // SMM orders: product_id is null but nominal_code is SprintPedia service ID
-  if (!product_id && nominal_code && product_name?.includes('SMM')) {
+    const serviceIdStr = String(nominal_code).trim();
+    const { services } = await getLiveSmmServices();
+    let matchedService: {
+      provider_code: string;
+      name: string;
+      price_sell: number;
+      min_qty: number;
+      max_qty: number;
+    } | null = services.find(s => String(s.provider_code) === serviceIdStr) || null;
+
+    if (!matchedService) {
+      const { data: dbService } = await serviceSupabase
+        .from('products')
+        .select('name, price_sell, provider_code, min_qty, max_qty, is_active')
+        .eq('module', 'sprintpedia')
+        .eq('provider_code', serviceIdStr)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (dbService) {
+        matchedService = {
+          provider_code: String(dbService.provider_code),
+          name: dbService.name,
+          price_sell: Number(dbService.price_sell),
+          min_qty: Number(dbService.min_qty) || 10,
+          max_qty: Number(dbService.max_qty) || 100000,
+        };
+      }
+    }
+
+    if (!matchedService) {
+      return NextResponse.json({ error: 'Layanan SMM tidak ditemukan atau sedang tidak tersedia' }, { status: 404 });
+    }
+
+    if (qty < matchedService.min_qty || qty > matchedService.max_qty) {
+      return NextResponse.json({
+        error: `Jumlah harus antara ${matchedService.min_qty.toLocaleString()} - ${matchedService.max_qty.toLocaleString()}`,
+      }, { status: 400 });
+    }
+
     module = 'sprintpedia';
+    quantity = qty;
+    serverAmount = Math.round((Number(matchedService.price_sell) / 1000) * qty);
+    resolvedProductName = `${matchedService.name} (${qty.toLocaleString()})`;
+    meta.smm_provider_code = matchedService.provider_code;
+    meta.smm_quantity = qty;
+    meta.smm_service_name = matchedService.name;
+  } else {
+    return NextResponse.json({ error: 'Produk tidak valid atau tidak ditemukan' }, { status: 400 });
   }
 
-  // Nokos orders via SMSCode.gg
-  if (body.module_hint === 'nokos') {
-    module = 'nokos';
+  if (!Number.isFinite(serverAmount) || serverAmount < 500) {
+    return NextResponse.json({ error: 'Minimum pembayaran QRIS adalah Rp 500' }, { status: 400 });
   }
 
-  // Buat order
   const expiresAt = new Date();
-  expiresAt.setMinutes(expiresAt.getMinutes() + 15); // 15 menit untuk bayar
-
-  // Build metadata for SMM orders
-  const meta: Record<string, any> = {};
-  if (module === 'sprintpedia' && nominal_code) {
-    meta.smm_provider_code = nominal_code;
-    meta.smm_quantity = quantity;
-    meta.smm_service_name = nominal_name || product_name;
-  }
-
-  // Build metadata for Digiflazz orders — store buyer_sku_code for processDigiflazz
-  if (module === 'digiflazz' && nominal_code) {
-    meta.buyer_sku_code = nominal_code;
-    meta.customer_no = target_input || '';
-  }
+  expiresAt.setMinutes(expiresAt.getMinutes() + 15);
 
   const { data: order, error } = await serviceSupabase
     .from('orders')
     .insert({
       order_code: orderCode,
       user_id: user.id,
-      product_id: (product_id && !product_id.startsWith('fallback-') && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(product_id)) ? product_id : null,
+      product_id: resolvedProductId,
       module,
       product_name: resolvedProductName,
       quantity,
-      amount: Number(amount),
-      buyer_name: buyer_name || null,
-      buyer_phone: buyer_phone || null,
-      buyer_input: target_input || null,
+      amount: serverAmount,
+      buyer_name: typeof buyer_name === 'string' ? buyer_name.trim().slice(0, 100) || null : null,
+      buyer_phone: typeof buyer_phone === 'string' ? buyer_phone.trim().slice(0, 30) || null : null,
+      buyer_input: typeof target_input === 'string' ? target_input.trim().slice(0, 500) || null : null,
       payment_status: 'pending',
       payment_method: 'qris',
       process_status: 'waiting',
@@ -115,12 +281,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Gagal membuat pesanan: ' + error.message }, { status: 500 });
   }
 
-  // === Integrasi NPay QRIS ===
-
-  // Test mode HANYA untuk owner — member selalu pakai NPay production
-  const userRole = user.user_metadata?.role;
+  // Test mode HANYA untuk owner terverifikasi di DB — member selalu pakai NPay production
   let testMode = false;
-  if (userRole === 'owner') {
+  if (await isOwnerUser(user.id)) {
     const testSettings = await getSettings(['test_mode']);
     testMode = testSettings.test_mode === 'true';
   }
@@ -134,9 +297,7 @@ export async function POST(req: Request) {
   if (!testMode) {
     try {
       const npay = await getNPay();
-      console.log('[NPay] Creating QRIS:', { qrisId: npay.qrisId, order_id: orderCode, amount: Number(amount) });
-
-      const r = await createNPayQris(npay, orderCode, Number(amount));
+      const r = await createNPayQris(npay, orderCode, serverAmount);
 
       if (r.ok && (r.qrString || r.qrImage)) {
         qrString = r.qrString;
@@ -144,7 +305,6 @@ export async function POST(req: Request) {
         npayExpiresAt = r.expiredAt;
         totalPayment = r.totalPayment;
 
-        // Simpan QR + referensi ke order agar bisa di-resume
         await serviceSupabase.from('orders').update({
           payment_ref: r.txnId || orderCode,
           qris_url: qrString || qrImage,
@@ -159,19 +319,14 @@ export async function POST(req: Request) {
             npay_qr_image: r.qrImage,
           },
         }).eq('id', order.id);
-
-        console.log(`[NPay] ✅ QR diterima, txn: ${r.txnId}, panjang qr_string:`, qrString?.length ?? 0);
       } else {
         npayError = r.error || 'QR tidak diterima dari NPay';
-        console.error('[NPay] Gagal:', npayError);
         await serviceSupabase.from('orders').update({
           meta: { ...meta, npay_error: npayError },
         }).eq('id', order.id);
       }
     } catch (err: any) {
       npayError = err?.message || String(err);
-      console.error('[NPay] Error:', npayError);
-      // Lanjut tanpa QR — tidak gagalkan order
     }
   }
 
@@ -181,7 +336,7 @@ export async function POST(req: Request) {
     qrString,
     qrImage,
     testMode,
-    amount: Number(amount),
+    amount: serverAmount,
     totalPayment,
     npayError,
     expiresAt: npayExpiresAt || expiresAt.toISOString(),

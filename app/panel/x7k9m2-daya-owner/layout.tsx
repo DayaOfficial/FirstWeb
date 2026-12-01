@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { createClient, createServiceClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import OwnerPanelShell from '@/components/layout/OwnerPanelShell';
 
@@ -8,18 +8,16 @@ export default async function PanelLayout({ children }: { children: React.ReactN
 
   if (!user) redirect('/login?redirect=/panel/x7k9m2-daya-owner');
 
-  // Cek dari profiles table
-  const { data: profile } = await supabase
+  // Cek otoritatif dari service client (JANGAN fallback ke user_metadata)
+  const service = createServiceClient();
+  const { data: profile } = await service
     .from('profiles')
     .select('role, status, username')
     .eq('id', user.id)
-    .single();
+    .maybeSingle();
 
-  // Cek role: profiles table ATAU auth metadata (fallback jika RLS blokir)
-  const role = profile?.role || user.user_metadata?.role;
-  const status = profile?.status || 'active';
-  const isOwner = role === 'owner';
-  const isActive = status === 'approved' || status === 'active';
+  const isOwner = profile?.role === 'owner';
+  const isActive = profile?.status === 'approved' || profile?.status === 'active';
 
   if (!isOwner || !isActive) {
     redirect('/');

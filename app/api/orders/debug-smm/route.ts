@@ -1,4 +1,5 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 import { processSmm } from '@/lib/process-smm';
 
@@ -6,14 +7,11 @@ import { processSmm } from '@/lib/process-smm';
  * POST /api/orders/debug-smm
  * 
  * Debug endpoint — Langsung panggil processSmm untuk order tertentu.
- * Hanya untuk owner. Menampilkan detail error jika gagal.
- * 
- * Body: { order_id: string }
+ * Hanya untuk owner.
  */
 export async function POST(req: Request) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const { order_id } = await req.json();
   if (!order_id) return NextResponse.json({ error: 'order_id wajib' }, { status: 400 });

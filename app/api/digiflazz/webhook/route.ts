@@ -1,48 +1,54 @@
+import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
+import { getDigiflazz, getSettings, fetchJson } from '@/lib/server-config';
+import { timingSafeStringEqual } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 /**
  * POST /api/digiflazz/webhook
  *
  * Callback webhook dari Digiflazz saat status transaksi berubah.
- * Digiflazz mengirim POST dengan body:
- * {
- *   "data": {
- *     "ref_id": "...",
- *     "customer_no": "...",
- *     "buyer_sku_code": "...",
- *     "message": "...",
- *     "status": "Sukses" | "Gagal" | "Pending",
- *     "rc": "00",
- *     "sn": "...",
- *     "buyer_last_saldo": ...,
- *     "price": ...
- *   }
- * }
- *
- * IP Digiflazz yang perlu di-whitelist: 52.74.250.133
+ * Keamanan:
+ * - Jika digiflazz_webhook_secret dikonfigurasi, wajib validasi X-Hub-Signature (HMAC-SHA1).
+ * - Selalu validasi bahwa order bertipe digiflazz & sudah lunas (paid).
+ * - Jika webhook secret belum diset, lakukan verifikasi langsung status transaksi ke Digiflazz API.
  */
 export async function POST(req: Request) {
+  let rawBody: string;
+  try {
+    rawBody = await req.text();
+  } catch {
+    return NextResponse.json({ error: 'Gagal membaca body' }, { status: 400 });
+  }
+
+  const { digiflazz_webhook_secret } = await getSettings(['digiflazz_webhook_secret']);
+  if (digiflazz_webhook_secret) {
+    const signature = (req.headers.get('x-hub-signature') || '').trim().toLowerCase();
+    const expected = 'sha1=' + crypto.createHmac('sha1', digiflazz_webhook_secret).update(rawBody).digest('hex').toLowerCase();
+    if (!signature || !timingSafeStringEqual(signature, expected)) {
+      console.error('[digiflazz-webhook] Signature tidak valid');
+      return NextResponse.json({ error: 'Signature tidak valid' }, { status: 401 });
+    }
+  }
+
   let body: any;
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const d = body.data;
+  let d = body.data;
   if (!d || !d.ref_id) {
     return NextResponse.json({ error: 'Invalid callback data' }, { status: 400 });
   }
-
-  console.log('[digiflazz-webhook] Received callback:', JSON.stringify(d));
 
   const sb = createServiceClient();
 
   // Cari order berdasarkan order_code (= ref_id)
   const { data: order, error: findErr } = await sb
     .from('orders')
-    .select('id, process_status, meta')
+    .select('id, order_code, module, payment_status, process_status, meta')
     .eq('order_code', d.ref_id)
     .single();
 
@@ -51,12 +57,44 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   }
 
-  // Map status
-  const statusRaw = String(d.status).toLowerCase();
-  let processStatus = 'processing';
-  if (statusRaw === 'sukses') processStatus = 'success';
-  else if (statusRaw === 'gagal') processStatus = 'failed';
-  else if (statusRaw === 'pending') processStatus = 'processing';
+  if (order.module !== 'digiflazz' || order.payment_status !== 'paid') {
+    return NextResponse.json({ error: 'Order tidak valid untuk callback Digiflazz' }, { status: 400 });
+  }
+
+  const meta = (order.meta || {}) as Record<string, any>;
+
+  // Jika secret belum dikonfigurasi, verifikasi ulang langsung ke Digiflazz API agar tidak bisa dipalsukan
+  if (!digiflazz_webhook_secret) {
+    const cfg = await getDigiflazz();
+    const buyerSkuCode = meta.buyer_sku_code || '';
+    const customerNo = meta.customer_no || '';
+    if (!cfg.username || !cfg.transactionKeys.length || !buyerSkuCode || !customerNo) {
+      return NextResponse.json({ error: 'Webhook secret belum dikonfigurasi' }, { status: 503 });
+    }
+
+    try {
+      const sign = crypto
+        .createHash('md5')
+        .update(cfg.username + cfg.transactionKeys[0] + order.order_code)
+        .digest('hex');
+
+      const verified = await fetchJson('https://api.digiflazz.com/v1/transaction', {
+        username: cfg.username,
+        buyer_sku_code: buyerSkuCode,
+        customer_no: customerNo,
+        ref_id: order.order_code,
+        sign,
+      });
+
+      if (!verified?.data?.ref_id) {
+        return NextResponse.json({ error: 'Verifikasi status ke Digiflazz gagal' }, { status: 502 });
+      }
+      d = verified.data;
+    } catch (err: any) {
+      console.error('[digiflazz-webhook] Verify error:', err?.message || err);
+      return NextResponse.json({ error: 'Gagal verifikasi ke Digiflazz' }, { status: 502 });
+    }
+  }
 
   // Skip jika error infrastruktur (bukan perubahan status transaksi)
   if (d.rc === '41' || d.rc === '45') {
@@ -64,7 +102,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, skipped: true });
   }
 
-  const meta = (order.meta || {}) as Record<string, any>;
+  // Map status
+  const statusRaw = String(d.status).toLowerCase();
+  let processStatus = 'processing';
+  if (statusRaw === 'sukses') processStatus = 'success';
+  else if (statusRaw === 'gagal') processStatus = 'failed';
+  else if (statusRaw === 'pending') processStatus = 'processing';
 
   await sb.from('orders').update({
     process_status: processStatus,

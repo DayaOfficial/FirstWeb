@@ -1,22 +1,39 @@
 import { NextResponse } from 'next/server';
 import { cancelOrder, getOrder, SmsCodeError } from '@/lib/smscode';
 import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 
 export async function POST(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
+
   const { id } = await params;
   const sb = createServiceClient();
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, meta, process_status, created_at')
+    .select('id, user_id, module, meta, payment_status, process_status, created_at')
     .eq('id', id)
     .single();
 
-  if (!order?.meta?.smscode_order_id) {
+  if (!order) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
+  if (order.module !== 'nokos' || !order.meta?.smscode_order_id) {
+    return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  if (order.payment_status !== 'paid') {
+    return NextResponse.json({ error: 'Pembayaran belum dikonfirmasi' }, { status: 400 });
   }
 
   if (order.meta.otp_code) {
@@ -57,7 +74,7 @@ export async function POST(
   // Enforce 2 minute minimum before cancel
   const obtainedAt = order.meta.smscode_number_obtained_at || liveOrder.created_at || order.created_at;
   const elapsed = Date.now() - new Date(obtainedAt).getTime();
-  const MIN_WAIT = 2 * 60 * 1000; // 2 minutes
+  const MIN_WAIT = 2 * 60 * 1000;
   if (elapsed < MIN_WAIT) {
     const remaining = Math.ceil((MIN_WAIT - elapsed) / 1000);
     return NextResponse.json({

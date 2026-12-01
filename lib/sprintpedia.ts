@@ -35,8 +35,8 @@ async function post(action: string, extra: Record<string, any>, cfg: SprintConfi
   }
 
   const params = new URLSearchParams(payload);
-  
-  console.log(`[SprintPedia] POST ${BASE} action=${action}`, JSON.stringify(payload));
+  const safePayload = { ...payload, key: cfg.apiKey ? `${cfg.apiKey.slice(0, 4)}***` : '' };
+  console.log(`[SprintPedia] POST ${BASE} action=${action}`, JSON.stringify(safePayload));
 
   const res = await fetch(BASE, {
     method: 'POST',

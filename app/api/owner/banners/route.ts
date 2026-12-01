@@ -1,20 +1,12 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner, getSafeImageExtension, sanitizeLink } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
-
-async function checkOwner() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-  const role = profile?.role || user.user_metadata?.role;
-  return role === 'owner' ? user : null;
-}
 
 // GET — ambil semua banner (termasuk non-aktif)
 export async function GET() {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const service = createServiceClient();
     const { data, error } = await service
@@ -34,15 +26,20 @@ export async function GET() {
 // POST — tambah banner baru
 export async function POST(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const formData = await req.formData();
     const title = formData.get('title') as string;
     const file = formData.get('image') as File | null;
-    const sortOrder = parseInt(formData.get('sort_order') as string || '0');
+    const sortOrder = parseInt(formData.get('sort_order') as string || '0', 10) || 0;
     const isActive = formData.get('is_active') === 'true';
-    const link = formData.get('link') as string || null;
+    const rawLink = formData.get('link') as string | null;
+    const link = sanitizeLink(rawLink);
+
+    if (rawLink && rawLink.trim() && !link) {
+      return NextResponse.json({ error: 'URL link harus diawali https://, http://, atau /' }, { status: 400 });
+    }
 
     if (!title?.trim()) {
       return NextResponse.json({ error: 'Judul banner wajib diisi.' }, { status: 400 });
@@ -51,13 +48,16 @@ export async function POST(req: Request) {
     const service = createServiceClient();
     let imageUrl = '';
 
-    // Upload image jika ada
     if (file && file.size > 0) {
       if (file.size > 3 * 1024 * 1024) {
         return NextResponse.json({ error: 'Ukuran gambar maksimal 3MB.' }, { status: 400 });
       }
 
-      const ext = file.name.split('.').pop() || 'jpg';
+      const ext = getSafeImageExtension(file);
+      if (!ext) {
+        return NextResponse.json({ error: 'Format gambar harus JPG, PNG, WebP, atau GIF.' }, { status: 400 });
+      }
+
       const filePath = `banner_${Date.now()}.${ext}`;
       const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -99,16 +99,21 @@ export async function POST(req: Request) {
 // PUT — update banner
 export async function PUT(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const formData = await req.formData();
     const id = formData.get('id') as string;
     const title = formData.get('title') as string;
-    const sortOrder = parseInt(formData.get('sort_order') as string || '0');
+    const sortOrder = parseInt(formData.get('sort_order') as string || '0', 10) || 0;
     const isActive = formData.get('is_active') === 'true';
-    const link = formData.get('link') as string || null;
+    const rawLink = formData.get('link') as string | null;
+    const link = sanitizeLink(rawLink);
     const file = formData.get('image') as File | null;
+
+    if (rawLink && rawLink.trim() && !link) {
+      return NextResponse.json({ error: 'URL link harus diawali https://, http://, atau /' }, { status: 400 });
+    }
 
     if (!id) return NextResponse.json({ error: 'ID wajib.' }, { status: 400 });
 
@@ -117,12 +122,14 @@ export async function PUT(req: Request) {
       title: title?.trim(), sort_order: sortOrder, is_active: isActive, link,
     };
 
-    // Upload gambar baru jika ada
     if (file && file.size > 0) {
       if (file.size > 3 * 1024 * 1024) {
         return NextResponse.json({ error: 'Ukuran gambar maksimal 3MB.' }, { status: 400 });
       }
-      const ext = file.name.split('.').pop() || 'jpg';
+      const ext = getSafeImageExtension(file);
+      if (!ext) {
+        return NextResponse.json({ error: 'Format gambar harus JPG, PNG, WebP, atau GIF.' }, { status: 400 });
+      }
       const filePath = `banner_${Date.now()}.${ext}`;
       const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -158,15 +165,13 @@ export async function PUT(req: Request) {
 // DELETE — hapus banner
 export async function DELETE(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const { id } = await req.json();
     if (!id) return NextResponse.json({ error: 'ID wajib.' }, { status: 400 });
 
     const service = createServiceClient();
-
-    // Hapus dari database
     const { error } = await service.from('banners').delete().eq('id', id);
 
     if (error) {

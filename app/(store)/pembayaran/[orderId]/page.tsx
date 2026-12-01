@@ -1,22 +1,26 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useParams } from 'next/navigation';
+import { useState, useEffect, useCallback } from 'react';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Loader2, AlertCircle, ChevronRight } from 'lucide-react';
 import PaymentStep from '@/components/checkout/payment-step';
 
 export default function ResumePembayaranPage() {
   const params = useParams();
+  const router = useRouter();
   const orderId = params.orderId as string;
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [nokosProvisioning, setNokosProvisioning] = useState(false);
   const [orderData, setOrderData] = useState<{
     orderId: string;
     orderCode: string;
+    module?: string;
     productName: string;
     amount: number;
+    totalPayment?: number | null;
     qrString: string | null;
     qrImage: string | null;
     expiresAt: string;
@@ -46,6 +50,19 @@ export default function ResumePembayaranPage() {
       setLoading(false);
     })();
   }, [orderId]);
+
+  const handleNokosSuccess = useCallback(async () => {
+    if (!orderData || orderData.module !== 'nokos') return;
+    setNokosProvisioning(true);
+    try {
+      await fetch('/api/nokos/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dayamart_order_id: orderData.orderId }),
+      });
+    } catch { /* halaman nokos resume akan handle status */ }
+    router.push(`/nokos?resume=${orderData.orderId}`);
+  }, [orderData, router]);
 
   if (loading) {
     return (
@@ -78,7 +95,6 @@ export default function ResumePembayaranPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Breadcrumb */}
       <nav className="flex items-center gap-2 text-sm text-on-surface-variant">
         <Link href="/" className="hover:text-primary transition-colors">Beranda</Link>
         <ChevronRight size={14} />
@@ -104,8 +120,23 @@ export default function ResumePembayaranPage() {
         qrImage={orderData.qrImage}
         testMode={false}
         amount={orderData.amount}
+        totalPayment={orderData.totalPayment ?? undefined}
         productName={orderData.productName}
         expiresAt={orderData.expiresAt}
+        onSuccess={orderData.module === 'nokos' ? handleNokosSuccess : undefined}
+        successContent={
+          orderData.module === 'nokos' || nokosProvisioning ? (
+            <div className="flex flex-col items-center justify-center py-12 text-center animate-fade-in">
+              <Loader2 size={44} className="animate-spin text-primary mb-4" />
+              <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)] mb-1">
+                Pembayaran Berhasil!
+              </h2>
+              <p className="text-sm text-on-surface-variant">
+                Tunggu sebentar, nokos sedang dimuat...
+              </p>
+            </div>
+          ) : undefined
+        }
       />
     </div>
   );

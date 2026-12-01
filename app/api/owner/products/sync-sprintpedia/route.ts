@@ -1,7 +1,8 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
-import { getSprint } from '@/lib/server-config';
+import { getSprint, getSettings } from '@/lib/server-config';
 import { sprintServices } from '@/lib/sprintpedia';
+import { requireOwner } from '@/lib/auth-guard';
 
 export const maxDuration = 60;
 
@@ -43,9 +44,15 @@ export async function syncSprintPedia(sb: ReturnType<typeof createServiceClient>
   // === Step 1: Hapus semua produk jokerpanel lama ===
   await sb.from('products').delete().eq('module', 'jokerpanel');
 
+  const markupSettings = await getSettings(['sprint_markup_percent', 'sprint_markup_flat']);
+  const rawPct = markupSettings.sprint_markup_percent;
+  const markupPercent = rawPct !== undefined && rawPct !== '' ? Number(rawPct) : 30;
+  const markupFlat = markupSettings.sprint_markup_flat !== undefined && markupSettings.sprint_markup_flat !== '' ? Number(markupSettings.sprint_markup_flat) : 0;
+
   // === Step 2: Build rows ===
   const rows = services.map((s: any) => {
     const platform = platformOf(s.name ?? '', s.category ?? '');
+    const modal = Number(s.rate || s.price);
     return {
       module: 'sprintpedia',
       provider_code: String(s.service || s.id),
@@ -57,8 +64,8 @@ export async function syncSprintPedia(sb: ReturnType<typeof createServiceClient>
       description: s.description || null,
       min_qty: Number(s.min) || 10,
       max_qty: Number(s.max) || 100000,
-      price_modal: Number(s.rate || s.price),
-      price_sell: Math.round(Number(s.rate || s.price) * 1.3),
+      price_modal: modal,
+      price_sell: Math.round(modal * (1 + markupPercent / 100)) + markupFlat,
       is_cancelable: !!s.cancel,
       is_refillable: !!s.refill,
       refill_days: Number(s.refill_days || 0),
@@ -99,13 +106,8 @@ export async function syncSprintPedia(sb: ReturnType<typeof createServiceClient>
 }
 
 export async function POST() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from('profiles').select('role').eq('id', user.id).single();
-  if (profile?.role !== 'owner') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const sb = createServiceClient();
 

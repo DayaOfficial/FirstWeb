@@ -1,17 +1,16 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 /**
  * POST /api/orders/cancel
  * Body: { orderId: string }
- * Cancel an order — only if payment_status is still 'pending'.
+ * Cancel an order — atomically only if payment_status is still 'pending'.
  */
 export async function POST(req: Request) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
 
   const { orderId } = await req.json();
   if (!orderId) {
@@ -20,7 +19,6 @@ export async function POST(req: Request) {
 
   const sb = createServiceClient();
 
-  // Hanya cancel jika masih pending
   const { data: order } = await sb
     .from('orders')
     .select('id, payment_status, user_id')
@@ -31,7 +29,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
-  if (order.user_id !== user.id) {
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
@@ -41,17 +39,26 @@ export async function POST(req: Request) {
     }, { status: 400 });
   }
 
-  const { error } = await sb
+  const { data: updated, error } = await sb
     .from('orders')
     .update({
       payment_status: 'canceled',
       process_status: 'canceled',
       updated_at: new Date().toISOString(),
     })
-    .eq('id', orderId);
+    .eq('id', orderId)
+    .eq('payment_status', 'pending')
+    .select('id')
+    .maybeSingle();
 
   if (error) {
     return NextResponse.json({ error: 'Gagal membatalkan: ' + error.message }, { status: 500 });
+  }
+
+  if (!updated) {
+    return NextResponse.json({
+      error: 'Pesanan sudah dibayar atau dibatalkan sebelumnya',
+    }, { status: 409 });
   }
 
   return NextResponse.json({ ok: true, message: 'Pesanan dibatalkan' });

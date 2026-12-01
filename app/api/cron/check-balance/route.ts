@@ -1,18 +1,10 @@
 import { createServiceClient } from '@/lib/supabase/server';
+import { isCronAuthorized } from '@/lib/auth-guard';
 import { getDigiflazzBalance, getSprintPediaBalance } from '@/lib/providers/balance';
 import { NextResponse } from 'next/server';
 
-/**
- * Cron job: Auto-cek saldo semua provider setiap jam
- * Dilindungi oleh CRON_SECRET bearer token
- *
- * Konfigurasi di Vercel:
- *   vercel.json → crons: [{ path: "/api/cron/check-balance", schedule: "0 * * * *" }]
- */
 export async function GET(req: Request) {
-  // Verifikasi cron secret
-  const auth = req.headers.get('authorization');
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
@@ -29,7 +21,6 @@ export async function GET(req: Request) {
     if (result.status === 'rejected') continue;
     const c = result.value;
 
-    // Simpan ke riwayat saldo
     await supabase.from('provider_balances').insert({
       provider: c.provider,
       balance: c.balance,
@@ -38,7 +29,6 @@ export async function GET(req: Request) {
       error: 'error' in c ? c.error : null,
     });
 
-    // Cek threshold — kirim notifikasi jika di bawah batas
     if (!('error' in c)) {
       const { data: thr } = await supabase
         .from('settings')
@@ -47,7 +37,6 @@ export async function GET(req: Request) {
         .single();
 
       if (thr && c.balance < Number(thr.value)) {
-        // Cari ID owner
         const { data: owner } = await supabase
           .from('profiles')
           .select('id')

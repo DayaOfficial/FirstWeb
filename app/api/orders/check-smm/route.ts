@@ -1,20 +1,19 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { getSprint } from '@/lib/server-config';
 import { sprintStatus } from '@/lib/sprintpedia';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 
 /**
  * POST /api/orders/check-smm
  * 
  * Live cek status order SMM dari SprintPedia.
  * Update status di database jika berubah.
- * 
- * Body: { order_id: string }
  */
 export async function POST(req: Request) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
 
   const { order_id } = await req.json();
   if (!order_id) return NextResponse.json({ error: 'order_id wajib' }, { status: 400 });
@@ -23,11 +22,14 @@ export async function POST(req: Request) {
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, module, provider_ref, process_status, quantity, meta')
+    .select('id, user_id, module, provider_ref, process_status, quantity, meta')
     .eq('id', order_id)
     .single();
 
   if (!order) return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
   if (order.module !== 'sprintpedia') return NextResponse.json({ error: 'Bukan order SMM' }, { status: 400 });
   if (!order.provider_ref) return NextResponse.json({ error: 'Order belum dikirim ke provider' }, { status: 400 });
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
 import { fetchPriceList, type DigiflazzProduct } from '@/lib/providers/digiflazz';
 import { getSettings } from '@/lib/server-config';
+import { isCronAuthorized } from '@/lib/auth-guard';
 
 export const maxDuration = 60;
 
@@ -40,8 +41,7 @@ function mapCategory(cat: string): string {
 }
 
 export async function GET(req: Request) {
-  const auth = req.headers.get('authorization');
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
@@ -61,10 +61,11 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: '0 products from Digiflazz', synced: 0 });
     }
 
-    // Read global markup
+    // Read global markup (izinkan 0%)
     const markupSettings = await getSettings(['digiflazz_markup_percent', 'digiflazz_markup_type']);
     const markupType = markupSettings.digiflazz_markup_type || 'percent';
-    const markupValue = Number(markupSettings.digiflazz_markup_percent) || 15;
+    const rawMarkup = markupSettings.digiflazz_markup_percent;
+    const markupValue = rawMarkup !== undefined && rawMarkup !== '' ? Number(rawMarkup) : 15;
 
     function calcSellPrice(modal: number): number {
       if (markupType === 'nominal') return Math.round(modal + markupValue);

@@ -16,24 +16,25 @@ import { getSettings } from '@/lib/server-config';
  */
 export async function POST(req: Request) {
   const rawBody = await req.text();
+
+  // Verify signature WAJIB (secret harus dikonfigurasi dan signature wajib valid)
+  const settings = await getSettings(['smscode_webhook_secret']);
+  const secret = settings.smscode_webhook_secret || '';
+  if (!secret) {
+    console.error('[nokos-webhook] smscode_webhook_secret belum dikonfigurasi');
+    return NextResponse.json({ error: 'Webhook secret belum dikonfigurasi' }, { status: 503 });
+  }
+
+  const signature = req.headers.get('x-webhook-signature') || '';
+  if (!signature || !(await verifyWebhookSignature(rawBody, signature, secret))) {
+    return NextResponse.json({ error: 'Signature tidak valid' }, { status: 401 });
+  }
+
   let payload: any;
   try {
     payload = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
-  }
-
-  // Verify signature
-  const signature = req.headers.get('x-webhook-signature') || '';
-  if (signature) {
-    const settings = await getSettings(['smscode_webhook_secret']);
-    const secret = settings.smscode_webhook_secret || '';
-    if (secret) {
-      const valid = await verifyWebhookSignature(rawBody, signature, secret);
-      if (!valid) {
-        return NextResponse.json({ error: 'Signature tidak valid' }, { status: 401 });
-      }
-    }
   }
 
   const { event, data } = payload;
@@ -46,7 +47,8 @@ export async function POST(req: Request) {
   // Cari DayaMart order yang punya smscode_order_id ini
   const { data: orders } = await sb
     .from('orders')
-    .select('id, meta, process_status')
+    .select('id, module, meta, process_status')
+    .eq('module', 'nokos')
     .contains('meta', { smscode_order_id: data.order_id });
 
   if (!orders || orders.length === 0) {

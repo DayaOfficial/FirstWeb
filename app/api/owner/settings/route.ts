@@ -1,27 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 
-// GET — read all settings as key-value object
+// GET — read all settings as key-value object (khusus owner)
 export async function GET() {
-  const supabase = await createClient();
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
-  // Verify owner
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-  if (profile?.role !== 'owner' && user.user_metadata?.role !== 'owner') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
-  const { data, error } = await supabase.from('settings').select('key, value');
+  const sb = createServiceClient();
+  const { data, error } = await sb.from('settings').select('key, value');
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Convert array to key-value object
   const settings: Record<string, string> = {};
   (data || []).forEach((row: { key: string; value: string | null }) => {
     settings[row.key] = row.value || '';
@@ -30,25 +19,12 @@ export async function GET() {
   return NextResponse.json(settings);
 }
 
-// POST — upsert one or more settings
+// POST — upsert one or more settings (khusus owner)
 export async function POST(req: NextRequest) {
-  const supabase = await createClient();
-
-  // Verify owner
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-  if (profile?.role !== 'owner' && user.user_metadata?.role !== 'owner') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const body = await req.json();
-  // body can be { key: value, key2: value2 } or { settings: { key: value } }
   const entries = body.settings || body;
 
   const upserts = Object.entries(entries).map(([key, value]) => ({
@@ -61,7 +37,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'No settings provided' }, { status: 400 });
   }
 
-  const { error } = await supabase
+  const sb = createServiceClient();
+  const { error } = await sb
     .from('settings')
     .upsert(upserts, { onConflict: 'key' });
 

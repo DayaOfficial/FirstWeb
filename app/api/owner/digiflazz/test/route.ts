@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { requireOwner } from '@/lib/auth-guard';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
 
 /**
  * POST /api/owner/digiflazz/test
- * Test Digiflazz connection by checking balance.
- * Returns RAW response so owner can see if credentials are valid.
+ * Test Digiflazz connection by checking balance (khusus owner).
  */
 export async function POST() {
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
+
   const cfg = await getDigiflazz();
 
   if (!cfg.username || !cfg.readKeys.length) {

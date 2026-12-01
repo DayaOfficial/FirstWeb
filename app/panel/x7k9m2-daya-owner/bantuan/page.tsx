@@ -161,6 +161,8 @@ export default function OwnerBantuanPage() {
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) { alert('Format gambar harus JPG, PNG, WebP, atau GIF.'); return; }
     if (file.size > 2 * 1024 * 1024) { alert('Max 2MB'); return; }
     const reader = new FileReader();
     reader.onload = () => setContactLogo(reader.result as string);
@@ -169,6 +171,11 @@ export default function OwnerBantuanPage() {
 
   const handleSaveContact = async () => {
     if (!contactPlatform.trim() || !contactUsername.trim() || !contactLink.trim()) return;
+    const trimmedLink = contactLink.trim();
+    if (!/^https?:\/\//i.test(trimmedLink) && !trimmedLink.startsWith('/')) {
+      alert('Link harus diawali https://, http://, atau /');
+      return;
+    }
     setSaving(true);
     const supabase = createClient();
 

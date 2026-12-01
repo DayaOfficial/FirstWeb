@@ -93,13 +93,14 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
   const [copied, setCopied] = useState(false);
   const [ownerWA, setOwnerWA] = useState('');
 
-  // Load owner WA on mount
+  // Load owner WA on mount via safe public API
   useEffect(() => {
-    (async () => {
-      const supabase = createClient();
-      const { data } = await supabase.from('settings').select('value').eq('key', 'owner_wa').single();
-      if (data?.value) setOwnerWA(data.value);
-    })();
+    fetch('/api/store/contact')
+      .then(r => (r.ok ? r.json() : {}))
+      .then((d: { owner_wa?: string }) => {
+        if (d?.owner_wa) setOwnerWA(d.owner_wa);
+      })
+      .catch(() => { });
   }, []);
 
   // Saat pembayaran berhasil: load template format teks
@@ -225,11 +226,10 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
                               setSelectedPlan(null);
                               setStep('plan');
                             }}
-                            className={`p-4 rounded-2xl border-2 text-left transition-all hover:shadow-md ${
-                              selectedApp?.id === app.id
+                            className={`p-4 rounded-2xl border-2 text-left transition-all hover:shadow-md ${selectedApp?.id === app.id
                                 ? 'border-primary bg-primary/5'
                                 : 'border-outline-variant/30 hover:border-pink-300'
-                            }`}
+                              }`}
                           >
                             {app.image_url && (
                               <img src={app.image_url} alt={app.name} className="w-12 h-12 rounded-xl object-cover mb-2" />
@@ -281,13 +281,12 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
                   key={plan.id}
                   onClick={() => setSelectedPlan(plan)}
                   disabled={plan.stock === 0}
-                  className={`p-3 rounded-xl border-2 text-center transition-all ${
-                    selectedPlan?.id === plan.id
+                  className={`p-3 rounded-xl border-2 text-center transition-all ${selectedPlan?.id === plan.id
                       ? 'border-primary bg-primary/5 text-primary'
                       : plan.stock === 0
                         ? 'border-outline-variant/20 bg-surface-container-high/50 opacity-50 cursor-not-allowed'
                         : 'border-outline-variant/30 hover:border-pink-300'
-                  }`}
+                    }`}
                 >
                   <p className="text-sm font-semibold">{plan.name}</p>
                   <p className="text-sm font-bold text-primary mt-0.5">{formatRupiah(plan.price)}</p>
@@ -359,6 +358,7 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   product_id: selectedApp?.id,
+                  plan_id: selectedPlan?.id,
                   product_name: `${selectedApp?.name} — ${selectedPlan?.name}`,
                   target_input: username,
                   amount: price,

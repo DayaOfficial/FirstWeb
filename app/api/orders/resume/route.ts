@@ -1,18 +1,16 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
  * GET /api/orders/resume?orderId=...
  *
  * Mengambil data order yang masih pending untuk melanjutkan pembayaran.
- * Mengembalikan qr_string, amount, expires_at, dll.
  */
 export async function GET(req: NextRequest) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
 
   const orderId = req.nextUrl.searchParams.get('orderId');
   if (!orderId) {
@@ -22,7 +20,7 @@ export async function GET(req: NextRequest) {
   const sb = createServiceClient();
   const { data: order, error } = await sb
     .from('orders')
-    .select('id, order_code, product_name, amount, payment_status, qris_url, expires_at, created_at, user_id, meta')
+    .select('id, order_code, module, product_name, amount, payment_status, qris_url, expires_at, created_at, user_id, meta')
     .eq('id', orderId)
     .single();
 
@@ -30,17 +28,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
-  // Hanya pemilik order yang boleh lihat
-  if (order.user_id !== user.id) {
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
-  // Hanya order pending yang bisa di-resume
   if (order.payment_status !== 'pending') {
     return NextResponse.json({ error: 'Order sudah dibayar atau dibatalkan' }, { status: 400 });
   }
 
-  // Cek apakah sudah expired
   const expiresAt = order.expires_at
     ? new Date(order.expires_at)
     : new Date(new Date(order.created_at).getTime() + 15 * 60 * 1000);
@@ -54,6 +49,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     orderId: order.id,
     orderCode: order.order_code,
+    module: order.module,
     productName: order.product_name,
     amount: Number(order.amount),
     qrString: order.qris_url || null,

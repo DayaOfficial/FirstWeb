@@ -1,20 +1,12 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner, getSafeImageExtension, sanitizeLink } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
-
-async function checkOwner() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-  const role = profile?.role || user.user_metadata?.role;
-  return role === 'owner' ? user : null;
-}
 
 // GET — ambil semua game products, grouped by game_name
 export async function GET(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const { searchParams } = new URL(req.url);
     const gameName = searchParams.get('game_name');
@@ -79,8 +71,8 @@ export async function GET(req: Request) {
 // PUT — update profit/harga per denom atau per game (bulk)
 export async function PUT(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const body = await req.json();
     const service = createServiceClient();
@@ -88,9 +80,17 @@ export async function PUT(req: Request) {
     // Single denom update
     if (body.id) {
       const updateData: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (body.price_sell !== undefined) updateData.price_sell = body.price_sell;
-      if (body.is_active !== undefined) updateData.is_active = body.is_active;
-      if (body.image_url !== undefined) updateData.image_url = body.image_url;
+      if (body.price_sell !== undefined) {
+        const ps = Number(body.price_sell);
+        if (!Number.isFinite(ps) || ps <= 0) {
+          return NextResponse.json({ error: 'price_sell tidak valid' }, { status: 400 });
+        }
+        updateData.price_sell = ps;
+      }
+      if (body.is_active !== undefined) updateData.is_active = Boolean(body.is_active);
+      if (body.image_url !== undefined) {
+        updateData.image_url = body.image_url ? sanitizeLink(body.image_url) : null;
+      }
 
       const { data, error } = await service
         .from('products')
@@ -159,8 +159,8 @@ export async function PUT(req: Request) {
 // POST — upload game image
 export async function POST(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const formData = await req.formData();
     const gameName = formData.get('game_name') as string;
@@ -169,10 +169,16 @@ export async function POST(req: Request) {
     if (!gameName || !file) {
       return NextResponse.json({ error: 'game_name dan image wajib.' }, { status: 400 });
     }
+    if (file.size > 2 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Ukuran gambar maksimal 2MB.' }, { status: 400 });
+    }
+    const ext = getSafeImageExtension(file);
+    if (!ext) {
+      return NextResponse.json({ error: 'Format gambar harus JPG, PNG, WebP, atau GIF.' }, { status: 400 });
+    }
 
     const service = createServiceClient();
-    const ext = file.name.split('.').pop() || 'jpg';
-    const filePath = `game_${gameName.replace(/\s+/g, '_').toLowerCase()}_${Date.now()}.${ext}`;
+    const filePath = `game_${gameName.replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase()}_${Date.now()}.${ext}`;
     const buffer = Buffer.from(await file.arrayBuffer());
 
     const { error: uploadError } = await service.storage

@@ -72,61 +72,64 @@ async function doUpdateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // 3. Cek status user (pending/rejected) — blokir akses kecuali owner
+  // 3. Cek status user (pending/rejected/suspended) dari DB / app_metadata — JANGAN percaya user_metadata
   if (user && !pathname.startsWith('/pending')) {
-    const role = user.user_metadata?.role;
+    const appRole = user.app_metadata?.role as string | undefined;
+    const appStatus = user.app_metadata?.status as string | undefined;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    // Owner selalu bisa akses
-    if (role !== 'owner') {
-      // Cek status dari user_metadata dulu (no network call)
-      const metaStatus = user.user_metadata?.status as string | undefined;
-      if (metaStatus && metaStatus !== 'active' && metaStatus !== 'approved') {
-        const url = request.nextUrl.clone();
-        url.pathname = '/pending';
-        return NextResponse.redirect(url);
-      }
+    let resolvedRole: string | undefined;
+    let resolvedStatus: string | undefined;
 
-      // Fallback: fetch profile hanya jika metadata tidak punya status
-      if (!metaStatus) {
-        const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-        if (serviceKey && supabaseUrl) {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 2500);
+    if (serviceKey && supabaseUrl) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
 
-          try {
-            const res = await fetch(
-              `${supabaseUrl}/rest/v1/profiles?select=status,role&id=eq.${user.id}&limit=1`,
-              {
-                headers: {
-                  'apikey': serviceKey,
-                  'Authorization': `Bearer ${serviceKey}`,
-                  'Accept': 'application/json',
-                },
-                cache: 'no-store',
-                signal: controller.signal,
-              }
-            );
-            clearTimeout(timeoutId);
+      try {
+        const res = await fetch(
+          `${supabaseUrl}/rest/v1/profiles?select=status,role&id=eq.${user.id}&limit=1`,
+          {
+            headers: {
+              'apikey': serviceKey,
+              'Authorization': `Bearer ${serviceKey}`,
+              'Accept': 'application/json',
+            },
+            cache: 'no-store',
+            signal: controller.signal,
+          }
+        );
+        clearTimeout(timeoutId);
 
-            if (res.ok) {
-              const profiles = await res.json();
-              const profile = profiles?.[0];
-              if (profile) {
-                if (profile.role === 'owner') {
-                  return supabaseResponse;
-                }
-                if (profile.status && profile.status !== 'active' && profile.status !== 'approved') {
-                  const url = request.nextUrl.clone();
-                  url.pathname = '/pending';
-                  return NextResponse.redirect(url);
-                }
-              }
-            }
-          } catch {
-            // Fail-open: timeout/error → izinkan akses
-            clearTimeout(timeoutId);
+        if (res.ok) {
+          const profiles = await res.json();
+          const profile = profiles?.[0];
+          if (profile) {
+            resolvedRole = profile.role;
+            resolvedStatus = profile.status;
           }
         }
+      } catch {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    // Fallback hanya ke server-controlled app_metadata (tidak pernah user_metadata)
+    if (!resolvedRole) resolvedRole = appRole;
+    if (!resolvedStatus) resolvedStatus = appStatus;
+
+    if (pathname.startsWith('/panel')) {
+      if (resolvedRole !== 'owner') {
+        const url = request.nextUrl.clone();
+        url.pathname = '/';
+        return NextResponse.redirect(url);
+      }
+    }
+
+    if (resolvedRole !== 'owner') {
+      if (resolvedStatus !== 'active' && resolvedStatus !== 'approved') {
+        const url = request.nextUrl.clone();
+        url.pathname = resolvedStatus ? '/pending' : '/login';
+        return NextResponse.redirect(url);
       }
     }
   }
@@ -136,7 +139,7 @@ async function doUpdateSession(request: NextRequest) {
 
 /**
  * Main entry — wraps doUpdateSession with a hard timeout.
- * If ANYTHING takes too long, we fail-open (allow access) instead of 504.
+ * Fail-closed on timeout for protected routes.
  */
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -146,8 +149,6 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
-  // Wrap entire auth flow with a hard timeout (4 seconds)
-  // Vercel Hobby = 1.5s, Pro = 30s — 4s is safe for Pro; for Hobby we'd need <1s.
   try {
     const result = await Promise.race([
       doUpdateSession(request),
@@ -157,7 +158,13 @@ export async function updateSession(request: NextRequest) {
     ]);
     return result;
   } catch (e) {
-    console.error('[middleware] Global timeout — fail-open:', e);
-    return NextResponse.next({ request });
+    console.error('[middleware] Global timeout — fail-closed:', e);
+    if (isAuthPage(pathname)) {
+      return NextResponse.next({ request });
+    }
+    const url = request.nextUrl.clone();
+    url.pathname = '/login';
+    url.searchParams.set('redirect', pathname);
+    return NextResponse.redirect(url);
   }
 }

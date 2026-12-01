@@ -2,18 +2,8 @@ import { createServiceClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { getSprint } from '@/lib/server-config';
 import { sprintStatusBulk } from '@/lib/sprintpedia';
+import { isCronAuthorized } from '@/lib/auth-guard';
 
-/**
- * GET /api/cron/check-smm-status
- *
- * Cron job: Cek status order SMM (SprintPedia) yang masih pending/processing/partial.
- * Dilindungi oleh CRON_SECRET bearer token.
- * Jalankan setiap 15 menit via Vercel Cron atau scheduler lain.
- *
- * Menggunakan batch status check (max 100 ID per request) untuk efisiensi.
- */
-
-// Mapping status SprintPedia ke status lokal
 function mapStatus(s: string): string {
   const low = String(s).toLowerCase();
   if (low === 'pending') return 'pending';
@@ -26,9 +16,7 @@ function mapStatus(s: string): string {
 }
 
 export async function GET(req: Request) {
-  // Verifikasi cron secret
-  const auth = req.headers.get('authorization');
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
@@ -43,14 +31,13 @@ export async function GET(req: Request) {
 
   const sb = createServiceClient();
 
-  // Ambil order SMM yang masih pending/processing/partial dan punya provider_ref
   const { data: orders, error } = await sb
     .from('orders')
-    .select('id, provider_ref, process_status')
+    .select('id, provider_ref, process_status, meta')
     .eq('module', 'sprintpedia')
     .in('process_status', ['waiting', 'pending', 'processing', 'partial'])
     .not('provider_ref', 'is', null)
-    .limit(200) as { data: { id: string; provider_ref: string; process_status: string }[] | null; error: any };
+    .limit(200) as { data: { id: string; provider_ref: string; process_status: string; meta: Record<string, any> | null }[] | null; error: any };
 
   if (error || !orders) {
     return NextResponse.json({
@@ -68,12 +55,10 @@ export async function GET(req: Request) {
   let updated = 0;
   let errors = 0;
 
-  // Batch max 100 IDs per request
   for (let i = 0; i < ids.length; i += 100) {
     try {
       const batchIds = ids.slice(i, i + 100);
       const res = await sprintStatusBulk(cfg, batchIds);
-      // API v2 response bisa: {orders: {...}}, atau langsung object keyed by ID, atau {data: {...}}
       const statusMap = res.orders || res.data || (typeof res === 'object' && !Array.isArray(res) ? res : {});
 
       for (const o of orders.slice(i, i + 100)) {
@@ -82,18 +67,18 @@ export async function GET(req: Request) {
 
         const newStatus = mapStatus(s.status);
 
-        // Hanya update jika status berubah
         if (newStatus !== o.process_status) {
           const updateData: Record<string, unknown> = {
             process_status: newStatus,
+            ...(newStatus === 'success' ? { completed_at: new Date().toISOString() } : {}),
           };
 
-          // Simpan metadata tambahan jika ada
-          if (s.start_count || s.remains) {
+          if (s.start_count != null || s.remains != null) {
             updateData.meta = {
-              smm_start_count: s.start_count,
-              smm_remains: s.remains,
-              smm_charge: s.charge,
+              ...(o.meta || {}),
+              smm_start_count: s.start_count != null ? Number(s.start_count) : o.meta?.smm_start_count,
+              smm_remains: s.remains != null ? Number(s.remains) : o.meta?.smm_remains,
+              smm_charge: s.charge ?? o.meta?.smm_charge,
               smm_last_check: new Date().toISOString(),
             };
           }

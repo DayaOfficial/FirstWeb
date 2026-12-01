@@ -1,21 +1,13 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
-// GET — ambil semua notifikasi
+// GET — ambil semua notifikasi (khusus owner)
 export async function GET() {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
-    // Cek owner
-    const role = user.user_metadata?.role;
-    const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-    if (role !== 'owner' && profile?.role !== 'owner') {
-      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-    }
-
-    // Pakai service client untuk bypass RLS
     const service = createServiceClient();
     const { data, error } = await service
       .from('notifications')
@@ -29,12 +21,11 @@ export async function GET() {
   }
 }
 
-// PATCH — mark as read
+// PATCH — mark as read (khusus owner)
 export async function PATCH(req: Request) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const { id, markAll } = await req.json();
     const service = createServiceClient();
@@ -51,14 +42,15 @@ export async function PATCH(req: Request) {
   }
 }
 
-// DELETE — hapus notifikasi
+// DELETE — hapus notifikasi (khusus owner)
 export async function DELETE(req: Request) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const { id } = await req.json();
+    if (!id) return NextResponse.json({ error: 'id wajib' }, { status: 400 });
+
     const service = createServiceClient();
     await service.from('notifications').delete().eq('id', id);
 

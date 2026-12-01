@@ -177,10 +177,15 @@ export async function listNPayQris(creds: NPayCreds) {
  * Verify NPay webhook signature (HMAC-SHA256).
  */
 export function verifyNPaySignature(rawBody: string, signature: string, secret: string): boolean {
+  if (!secret || !signature) return false;
   const expected = crypto
     .createHmac('sha256', secret)
     .update(rawBody)
     .digest('hex');
-  return signature === expected;
+  const cleanSig = signature.trim().toLowerCase();
+  const bufSig = Buffer.from(cleanSig, 'utf8');
+  const bufExp = Buffer.from(expected.toLowerCase(), 'utf8');
+  if (bufSig.length !== bufExp.length) return false;
+  return crypto.timingSafeEqual(bufSig, bufExp);
 }
 

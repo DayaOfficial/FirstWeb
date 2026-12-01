@@ -1,16 +1,15 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { getSprint } from '@/lib/server-config';
 import { sprintBalance } from '@/lib/sprintpedia';
 
 /**
  * POST /api/owner/sprintpedia/test
- * Test SprintPedia connection — fetch balance to verify credentials.
+ * Test SprintPedia connection — fetch balance to verify credentials (khusus owner).
  */
 export async function POST() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const cfg = await getSprint();
   if (!cfg.apiKey || !cfg.secretKey) {

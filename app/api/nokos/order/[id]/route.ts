@@ -1,30 +1,41 @@
 import { NextResponse } from 'next/server';
 import { getOrder, SmsCodeError } from '@/lib/smscode';
 import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 
 /**
  * GET /api/nokos/order/[id]
  *
  * Poll status order SMSCode.
  * [id] = DayaMart order ID (UUID)
- *
- * Returns: status, otp_code, phone_number, order_code, product_name, amount, etc.
  */
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
+
   const { id } = await params;
   const sb = createServiceClient();
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, order_code, product_name, amount, payment_status, process_status, meta')
+    .select('id, user_id, module, order_code, product_name, amount, payment_status, process_status, meta')
     .eq('id', id)
     .single();
 
   if (!order) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
+  if (order.module !== 'nokos') {
+    return NextResponse.json({ error: 'Bukan pesanan Nokos' }, { status: 400 });
   }
 
   const baseInfo = {

@@ -1,15 +1,16 @@
 import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 export async function GET() {
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
+
   const results: Record<string, unknown> = {};
 
-  // 1. Cek env vars
+  // 1. Cek env vars (tanpa membocorkan prefix token)
   results.hasServiceKey = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
   results.hasSupabaseUrl = !!process.env.NEXT_PUBLIC_SUPABASE_URL;
-  results.serviceKeyPreview = process.env.SUPABASE_SERVICE_ROLE_KEY
-    ? process.env.SUPABASE_SERVICE_ROLE_KEY.substring(0, 20) + '...'
-    : 'NOT SET';
 
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ ...results, error: 'SUPABASE_SERVICE_ROLE_KEY not set' }, { status: 500 });

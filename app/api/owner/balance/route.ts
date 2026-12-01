@@ -1,27 +1,12 @@
-import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { getDigiflazzBalance, getSprintPediaBalance } from '@/lib/providers/balance';
 import { getBalance as getSmsCodeBalance } from '@/lib/smscode';
 import { NextResponse } from 'next/server';
 
 export async function GET(req: Request) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-
-  if (!user) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-
-  const role = profile?.role || user.user_metadata?.role;
-  if (role !== 'owner') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const provider = new URL(req.url).searchParams.get('provider');
   const results = [];

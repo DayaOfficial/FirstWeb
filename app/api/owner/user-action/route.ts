@@ -1,26 +1,12 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 export async function POST(req: Request) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
-
-    // Cek owner role
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    const role = profile?.role || user.user_metadata?.role;
-    if (role !== 'owner') {
-      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-    }
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
+    const ownerUser = auth.user;
 
     const { userId, action } = await req.json();
 
@@ -28,14 +14,30 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
     }
 
+    if (userId === ownerUser.id) {
+      return NextResponse.json({ error: 'Tidak bisa mengubah status akun owner sendiri.' }, { status: 400 });
+    }
+
     const serviceSupabase = createServiceClient();
 
-    // Map action ke status
+    const { data: targetProfile } = await serviceSupabase
+      .from('profiles')
+      .select('role')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (!targetProfile) {
+      return NextResponse.json({ error: 'User tidak ditemukan.' }, { status: 404 });
+    }
+    if (targetProfile.role === 'owner') {
+      return NextResponse.json({ error: 'Tidak bisa mengubah status akun owner.' }, { status: 403 });
+    }
+
     const statusMap: Record<string, string> = {
       approved: 'approved',
       rejected: 'rejected',
       blocked: 'blocked',
-      unblocked: 'approved', // unblock = kembali ke approved
+      unblocked: 'approved',
     };
     const newStatus = statusMap[action];
     const updateData: Record<string, unknown> = { status: newStatus };
@@ -52,17 +54,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Gagal mengupdate status user.' }, { status: 500 });
     }
 
-    // Sync status ke user metadata (agar middleware bisa baca dari JWT tanpa query profiles)
+    // Sync role & status ke app_metadata (server-only claims)
     const { error: metaError } = await serviceSupabase.auth.admin.updateUserById(userId, {
-      user_metadata: { status: newStatus },
+      app_metadata: { role: targetProfile.role || 'user', status: newStatus },
     });
 
     if (metaError) {
-      console.error('[user-action] update user metadata error:', metaError.message);
-      // Tidak fatal — profile sudah diupdate, metadata hanya pelengkap
+      console.error('[user-action] update app_metadata error:', metaError.message);
     }
 
-    // Hapus notifikasi terkait user ini setelah action berhasil
     const { error: deleteNotifError } = await serviceSupabase
       .from('notifications')
       .delete()
@@ -71,7 +71,6 @@ export async function POST(req: Request) {
 
     if (deleteNotifError) {
       console.error('[user-action] delete notification error:', deleteNotifError.message);
-      // Tidak fatal — lanjutkan saja
     }
 
     return NextResponse.json({ success: true, status: newStatus });

@@ -51,7 +51,8 @@ export default function OwnerBannerPage() {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) { alert('Hanya file gambar yang diperbolehkan.'); return; }
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) { alert('Format gambar harus JPG, PNG, WebP, atau GIF.'); return; }
     if (file.size > 3 * 1024 * 1024) { alert('Ukuran file maksimal 3MB.'); return; }
     setImageFile(file);
     const reader = new FileReader();

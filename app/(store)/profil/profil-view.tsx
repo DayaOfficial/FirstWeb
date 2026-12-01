@@ -253,12 +253,15 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !profile) return;
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) { alert('Format avatar harus JPG, PNG, WebP, atau GIF'); return; }
     if (file.size > 2 * 1024 * 1024) { alert('Ukuran file maksimal 2MB'); return; }
 
     setUploading(true);
     try {
       const supabase = createClient();
-      const ext = file.name.split('.').pop();
+      const extMap: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+      const ext = extMap[file.type] || 'jpg';
       const filePath = `${profile.id}/avatar.${ext}`;
 
       const { error: uploadError } = await supabase.storage
@@ -538,7 +541,7 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                                 <div
                                   className="h-full rounded-full transition-all duration-500"
                                   style={{
-                                    width: `${Math.min(100, ((order.quantity - (order.meta.smm_remains || 0)) / order.quantity) * 100)}%`,
+                                    width: `${order.quantity > 0 ? Math.min(100, Math.max(0, ((order.quantity - (order.meta.smm_remains || 0)) / order.quantity) * 100)) : 0}%`,
                                     background: order.process_status === 'success' ? 'var(--accent-green)' : 'var(--primary)',
                                   }}
                                 />

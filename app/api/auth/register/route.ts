@@ -1,8 +1,14 @@
 import { createServiceClient } from '@/lib/supabase/server';
+import { checkRateLimit, getClientIp } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`register:${ip}`, 10, 15 * 60 * 1000)) {
+      return NextResponse.json({ error: 'Terlalu banyak percobaan daftar. Coba lagi nanti.' }, { status: 429 });
+    }
+
     const { username, email, password } = await req.json();
 
     // Validasi server-side
@@ -10,15 +16,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Semua field wajib diisi.' }, { status: 400 });
     }
 
-    if (username.length < 3 || !/^[a-zA-Z0-9_]+$/.test(username)) {
-      return NextResponse.json({ error: 'Username minimal 3 karakter (huruf, angka, underscore).' }, { status: 400 });
+    const cleanUsername = String(username).trim();
+    const cleanEmail = String(email).trim().toLowerCase();
+
+    if (cleanUsername.length < 3 || cleanUsername.length > 32 || !/^[a-zA-Z0-9_]+$/.test(cleanUsername)) {
+      return NextResponse.json({ error: 'Username 3-32 karakter (huruf, angka, underscore).' }, { status: 400 });
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return NextResponse.json({ error: 'Format email tidak valid.' }, { status: 400 });
     }
 
-    if (password.length < 8) {
+    if (typeof password !== 'string' || password.length < 8) {
       return NextResponse.json({ error: 'Password minimal 8 karakter.' }, { status: 400 });
     }
 
@@ -30,14 +39,29 @@ export async function POST(req: Request) {
 
     const supabase = createServiceClient();
 
-    // Buat user via admin API — TANPA email confirmation
+    // Cegah duplikat username (case-insensitive, escape _ wildcard PostgreSQL)
+    const escapedPattern = cleanUsername.replace(/[%_\\]/g, '\\$&');
+    const { data: existingUsers } = await supabase
+      .from('profiles')
+      .select('id, username')
+      .ilike('username', escapedPattern)
+      .limit(10);
+
+    if (existingUsers?.some((u: any) => String(u.username || '').toLowerCase() === cleanUsername.toLowerCase())) {
+      return NextResponse.json({ error: 'Username sudah digunakan. Pilih username lain.' }, { status: 409 });
+    }
+
+    // Buat user via admin API — simpan role/status di app_metadata (server-only)
     const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
-      email: email.trim().toLowerCase(),
+      email: cleanEmail,
       password,
       email_confirm: true,
-      user_metadata: {
-        username: username.trim(),
+      app_metadata: {
         role: 'user',
+        status: 'pending',
+      },
+      user_metadata: {
+        username: cleanUsername,
       },
     });
 
@@ -53,8 +77,8 @@ export async function POST(req: Request) {
     if (newUser?.user) {
       const { error: profileError } = await supabase.from('profiles').upsert({
         id: newUser.user.id,
-        username: username.trim(),
-        email: email.trim().toLowerCase(),
+        username: cleanUsername,
+        email: cleanEmail,
         role: 'user',
         status: 'pending',
       }, { onConflict: 'id' });
@@ -66,13 +90,13 @@ export async function POST(req: Request) {
       // Kirim notifikasi ke owner — gunakan kolom yang ada di tabel
       const { error: notifError } = await supabase.from('notifications').insert({
         type: 'registration',
-        title: `Registrasi Baru: ${username.trim()}`,
-        message: `User ${username.trim()} (${email.trim().toLowerCase()}) mendaftar dan menunggu persetujuan.`,
+        title: `Registrasi Baru: ${cleanUsername}`,
+        message: `User ${cleanUsername} (${cleanEmail}) mendaftar dan menunggu persetujuan.`,
         user_id: newUser.user.id,
         is_read: false,
         metadata: {
-          username: username.trim(),
-          email: email.trim().toLowerCase(),
+          username: cleanUsername,
+          email: cleanEmail,
           action: 'registration',
         },
       });

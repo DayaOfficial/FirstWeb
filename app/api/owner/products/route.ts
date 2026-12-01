@@ -1,20 +1,12 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner, getSafeImageExtension } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
-
-async function checkOwner() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-  const role = profile?.role || user.user_metadata?.role;
-  return role === 'owner' ? user : null;
-}
 
 // GET — ambil semua produk
 export async function GET() {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const service = createServiceClient();
     const { data, error } = await service
@@ -35,8 +27,8 @@ export async function GET() {
 // POST — tambah produk manual
 export async function POST(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const formData = await req.formData();
     const name = formData.get('name') as string;
@@ -66,7 +58,10 @@ export async function POST(req: Request) {
       if (file.size > 2 * 1024 * 1024) {
         return NextResponse.json({ error: 'Ukuran gambar maksimal 2MB.' }, { status: 400 });
       }
-      const ext = file.name.split('.').pop() || 'jpg';
+      const ext = getSafeImageExtension(file);
+      if (!ext) {
+        return NextResponse.json({ error: 'Format gambar harus JPG, PNG, WebP, atau GIF.' }, { status: 400 });
+      }
       const filePath = `product_${Date.now()}.${ext}`;
       const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -76,7 +71,6 @@ export async function POST(req: Request) {
 
       if (uploadError) {
         console.error('[products] upload error:', uploadError.message);
-        // Non-fatal: lanjut tanpa gambar
       } else {
         const { data: { publicUrl } } = service.storage.from('products').getPublicUrl(filePath);
         imageUrl = publicUrl;
@@ -116,8 +110,8 @@ export async function POST(req: Request) {
 // PUT — update produk
 export async function PUT(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const formData = await req.formData();
     const id = formData.get('id') as string;
@@ -145,7 +139,10 @@ export async function PUT(req: Request) {
       if (file.size > 2 * 1024 * 1024) {
         return NextResponse.json({ error: 'Ukuran gambar maksimal 2MB.' }, { status: 400 });
       }
-      const ext = file.name.split('.').pop() || 'jpg';
+      const ext = getSafeImageExtension(file);
+      if (!ext) {
+        return NextResponse.json({ error: 'Format gambar harus JPG, PNG, WebP, atau GIF.' }, { status: 400 });
+      }
       const filePath = `product_${Date.now()}.${ext}`;
       const buffer = Buffer.from(await file.arrayBuffer());
       const { error: uploadError } = await service.storage
@@ -177,8 +174,8 @@ export async function PUT(req: Request) {
 // DELETE — hapus produk
 export async function DELETE(req: Request) {
   try {
-    const owner = await checkOwner();
-    if (!owner) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
 
     const { id } = await req.json();
     if (!id) return NextResponse.json({ error: 'ID wajib.' }, { status: 400 });

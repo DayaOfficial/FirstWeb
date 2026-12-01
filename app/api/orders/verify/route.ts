@@ -1,21 +1,20 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
 import { getNPay } from '@/lib/server-config';
 import { checkNPayPaid } from '@/lib/npay';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
+import { confirmOrderPaid } from '@/lib/confirm-order-paid';
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
  * GET /api/orders/verify?orderId=...
  *
  * Verifikasi pembayaran melalui NPay Transaction Status API.
- * Jika NPay melaporkan 'paid', tandai order sebagai 'paid'.
- * Fallback: cek status di DB jika NPay tidak tersedia.
+ * Jika NPay melaporkan 'paid', tandai order sebagai 'paid' dan jalankan pemenuhan otomatis.
  */
 export async function GET(req: NextRequest) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
 
   const orderId = req.nextUrl.searchParams.get('orderId');
   if (!orderId) {
@@ -24,7 +23,6 @@ export async function GET(req: NextRequest) {
 
   const sb = createServiceClient();
 
-  // Ambil order
   const { data: order, error: orderErr } = await sb
     .from('orders')
     .select('id, order_code, amount, payment_status, payment_ref, user_id, meta, module')
@@ -35,16 +33,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
-  if (order.user_id !== user.id) {
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
-  // Sudah lunas? Kembalikan langsung
   if (order.payment_status === 'paid') {
     return NextResponse.json({ paid: true, payment_status: 'paid' });
   }
 
-  // Coba verifikasi via NPay
+  if (order.payment_status !== 'pending') {
+    return NextResponse.json({ paid: false, payment_status: order.payment_status });
+  }
+
   try {
     const npay = await getNPay();
     if (npay.licenseKey && npay.webhookSecret) {
@@ -55,31 +55,16 @@ export async function GET(req: NextRequest) {
         const r = await checkNPayPaid(npay, txnId);
 
         if (r.paid) {
-          // Tandai lunas di DB
-          const updateData: Record<string, any> = {
-            payment_status: 'paid',
-            paid_at: r.paidAt || new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-
-          // Produk manual langsung success
-          if (order.module === 'manual_app' || order.module === 'manual') {
-            updateData.process_status = 'success';
-          }
-          // Nokos: set processing — SMSCode order dibuat oleh frontend
-          if (order.module === 'nokos') {
-            updateData.process_status = 'processing';
-          }
-
-          await sb.from('orders').update(updateData).eq('id', order.id);
-
-          return NextResponse.json({ paid: true, payment_status: 'paid' });
+          const confirmRes = await confirmOrderPaid(order.id, { paidAt: r.paidAt ?? undefined });
+          return NextResponse.json({
+            paid: confirmRes.ok,
+            payment_status: confirmRes.status || 'paid',
+          });
         }
       }
     }
   } catch (err: any) {
     console.error('[verify] NPay error:', err?.message || err);
-    // Lanjut — fallback ke status DB
   }
 
   return NextResponse.json({

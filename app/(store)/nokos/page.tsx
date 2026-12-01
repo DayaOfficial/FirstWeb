@@ -303,6 +303,10 @@ function NokosPage() {
           product_name: productName,
           amount: product.sell_price,
           module_hint: 'nokos',
+          nokos_country_id: selectedCountry.id,
+          nokos_platform_id: selectedService.id,
+          nokos_operator_id: selectedOperator?.operator_id ?? null,
+          nokos_catalog_product_id: product.catalog_product_id,
         }),
       });
       const data = await res.json();

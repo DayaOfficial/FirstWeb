@@ -1,36 +1,31 @@
 import { NextResponse } from 'next/server';
 import { createOrder, SmsCodeError } from '@/lib/smscode';
 import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 
 /**
  * POST /api/nokos/order
  *
  * Dipanggil SETELAH pembayaran QRIS dikonfirmasi.
  * Body: { dayamart_order_id, product_id?, catalog_product_id?, max_price? }
- *
- * Flow:
- * 1. Validasi order DayaMart sudah paid
- * 2. Buat order di SMSCode (dengan 3x retry)
- * 3. Simpan smscode_order_id + phone_number di meta order DayaMart
- * 4. Jika gagal semua retry → set process_status = 'failed', uang buyer bisa di-refund manual
- * 5. Return phone_number ke frontend
  */
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
+
   const body = await req.json();
   const { dayamart_order_id, product_id, catalog_product_id, max_price } = body;
 
   if (!dayamart_order_id) {
     return NextResponse.json({ error: 'dayamart_order_id wajib' }, { status: 400 });
   }
-  if (!product_id && !catalog_product_id) {
-    return NextResponse.json({ error: 'product_id atau catalog_product_id wajib' }, { status: 400 });
-  }
 
   const sb = createServiceClient();
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, payment_status, process_status, meta, module')
+    .select('id, user_id, payment_status, process_status, meta, module')
     .eq('id', dayamart_order_id)
     .single();
 
@@ -38,22 +33,59 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
+  if (order.module !== 'nokos') {
+    return NextResponse.json({ error: 'Order ini bukan pesanan Nokos' }, { status: 400 });
+  }
+
   if (order.payment_status !== 'paid') {
     return NextResponse.json({ error: 'Pembayaran belum dikonfirmasi' }, { status: 400 });
   }
 
+  const currentMeta = (order.meta || {}) as Record<string, any>;
+
   // Sudah punya SMSCode order → return data yang ada
-  if (order.meta?.smscode_order_id) {
+  if (currentMeta.smscode_order_id) {
     return NextResponse.json({
       ok: true,
-      smscode_order_id: order.meta.smscode_order_id,
-      phone_number: order.meta.phone_number,
-      status: order.meta.smscode_status || 'ACTIVE',
-      otp_code: order.meta.otp_code || null,
-      expires_at: order.meta.smscode_expires_at,
-      number_obtained_at: order.meta.smscode_number_obtained_at || null,
+      smscode_order_id: currentMeta.smscode_order_id,
+      phone_number: currentMeta.phone_number,
+      status: currentMeta.smscode_status || 'ACTIVE',
+      otp_code: currentMeta.otp_code || null,
+      expires_at: currentMeta.smscode_expires_at,
+      number_obtained_at: currentMeta.smscode_number_obtained_at || null,
     });
   }
+
+  // Gunakan parameter yang dikunci server di meta saat orders/create jika tersedia
+  const resolvedCatalogId = currentMeta.nokos_server_locked
+    ? Number(currentMeta.smscode_catalog_product_id)
+    : Number(catalog_product_id || currentMeta.smscode_catalog_product_id || 0) || undefined;
+  const resolvedProductId = !currentMeta.nokos_server_locked && product_id ? Number(product_id) : undefined;
+  const resolvedMaxPrice = currentMeta.nokos_server_locked
+    ? Number(currentMeta.smscode_max_price)
+    : (max_price ? Number(max_price) : currentMeta.smscode_max_price ? Number(currentMeta.smscode_max_price) : undefined);
+
+  if (!resolvedCatalogId && !resolvedProductId) {
+    return NextResponse.json({ error: 'product_id atau catalog_product_id wajib' }, { status: 400 });
+  }
+
+  // Cegah double-buy akibat request bersamaan (lock TTL 45 detik)
+  if (
+    currentMeta.smscode_creating &&
+    currentMeta.smscode_creating_at &&
+    Date.now() - Number(currentMeta.smscode_creating_at) < 45000
+  ) {
+    return NextResponse.json({ error: 'Sedang memproses pesanan nomor Anda, mohon tunggu sebentar.' }, { status: 409 });
+  }
+
+  await sb.from('orders').update({
+    meta: { ...currentMeta, smscode_creating: true, smscode_creating_at: Date.now() },
+    updated_at: new Date().toISOString(),
+  }).eq('id', order.id);
 
   // Retry up to 3 times
   const MAX_RETRIES = 3;
@@ -63,9 +95,9 @@ export async function POST(req: Request) {
     try {
       const idempotencyKey = `daya-${dayamart_order_id}-${attempt}`;
       const result = await createOrder({
-        productId: product_id ? Number(product_id) : undefined,
-        catalogProductId: catalog_product_id ? Number(catalog_product_id) : undefined,
-        maxPrice: max_price ? Number(max_price) : undefined,
+        productId: resolvedProductId,
+        catalogProductId: resolvedCatalogId,
+        maxPrice: resolvedMaxPrice,
         quantity: 1,
         idempotencyKey,
       });
@@ -84,14 +116,15 @@ export async function POST(req: Request) {
       await sb.from('orders').update({
         process_status: 'processing',
         meta: {
-          ...(order.meta || {}),
+          ...currentMeta,
+          smscode_creating: false,
           smscode_order_id: smsOrder.id,
           phone_number: smsOrder.phone_number,
           smscode_status: smsOrder.status,
           smscode_amount: smsOrder.amount,
-          smscode_max_price: max_price ? Number(max_price) : smsOrder.amount,
+          smscode_max_price: resolvedMaxPrice ?? smsOrder.amount,
           smscode_product_id: smsOrder.product_id,
-          smscode_catalog_product_id: catalog_product_id || smsOrder.catalog_product_id || product_id,
+          smscode_catalog_product_id: resolvedCatalogId || smsOrder.catalog_product_id || resolvedProductId,
           smscode_expires_at: smsOrder.expires_at,
           smscode_number_obtained_at: new Date().toISOString(),
         },
@@ -118,11 +151,12 @@ export async function POST(req: Request) {
     }
   }
 
-  // Semua retry gagal → tandai order sebagai failed + simpan alasan
+  // Semua retry gagal → lepaskan lock + tandai order sebagai failed
   await sb.from('orders').update({
     process_status: 'failed',
     meta: {
-      ...(order.meta || {}),
+      ...currentMeta,
+      smscode_creating: false,
       smscode_error: lastError,
       smscode_failed_at: new Date().toISOString(),
       needs_refund: true,

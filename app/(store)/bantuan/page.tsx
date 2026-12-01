@@ -68,14 +68,27 @@ export default function BantuanPage() {
           sortOrder: (c.sort_order as number) || 0, isActive: true
         })));
       }
-      // Load owner WA as fallback for CTA
-      const { data: waData } = await supabase.from('settings').select('value').eq('key', 'owner_wa').single();
-      if (waData?.value) setOwnerWA(waData.value);
+      // Load owner WA via safe public API (bukan query settings langsung)
+      try {
+        const res = await fetch('/api/store/contact');
+        if (res.ok) {
+          const waJson = await res.json();
+          if (waJson?.owner_wa) setOwnerWA(waJson.owner_wa);
+        }
+      } catch { /* ignore */ }
 
       setContactsLoaded(true);
     };
     loadData();
   }, []);
+
+  const safeHref = (raw: string | undefined) => {
+    if (!raw) return '#';
+    const trimmed = raw.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+    return '#';
+  };
 
   const activeFaqs = faqs
     .filter(f => f.isActive)
@@ -129,7 +142,7 @@ export default function BantuanPage() {
                     <h3 className={`font-semibold text-sm ${color.text}`}>{contact.platform}</h3>
                     <p className="text-xs text-on-surface-variant mt-0.5">{contact.username}</p>
                   </div>
-                  <a href={contact.link} target="_blank" rel="noopener noreferrer"
+                  <a href={safeHref(contact.link)} target="_blank" rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border-2 border-primary/80 text-primary font-semibold text-xs hover:bg-primary hover:text-white transition-all">
                     <ExternalLink size={12} />
                     {contact.actionLabel}
@@ -189,7 +202,7 @@ export default function BantuanPage() {
       <div className="max-w-3xl mx-auto bg-surface-container-low rounded-2xl p-8 text-center border border-outline-variant/20">
         <h3 className="text-lg font-bold text-on-surface font-[family-name:var(--font-heading)] mb-2">Masih butuh bantuan?</h3>
         <p className="text-sm text-on-surface-variant mb-6">Tim kami siap membantu Anda melalui WhatsApp</p>
-        <a href={ctaLink || '#'} target="_blank" rel="noopener noreferrer"
+        <a href={safeHref(ctaLink)} target="_blank" rel="noopener noreferrer"
           className="inline-flex items-center gap-2 px-8 py-3 rounded-full gradient-primary text-white font-semibold text-sm hover:opacity-90 transition-opacity shadow-soft">
           <MessageCircle size={18} />
           Chat WhatsApp

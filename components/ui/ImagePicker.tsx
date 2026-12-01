@@ -35,6 +35,13 @@ export function ImagePicker({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) {
+      alert('Format gambar harus JPG, PNG, WebP, atau GIF.');
+      e.target.value = '';
+      return;
+    }
+
     // Validate file size (max 2MB)
     if (file.size > 2 * 1024 * 1024) {
       alert('Ukuran gambar maksimal 2MB.');
@@ -43,7 +50,13 @@ export function ImagePicker({
 
     setUploading(true);
     try {
-      const ext = file.name.split('.').pop() || 'jpg';
+      const extMap: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+      };
+      const ext = extMap[file.type] || 'jpg';
       const path = `${folder}/${Date.now()}.${ext}`;
 
       const { error } = await supabase.storage
@@ -87,7 +100,7 @@ export function ImagePicker({
       )}
       <input
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         className="hidden"
         onChange={handleChange}
         disabled={uploading}

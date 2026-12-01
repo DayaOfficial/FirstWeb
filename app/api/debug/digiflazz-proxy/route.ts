@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getDigiflazz } from '@/lib/server-config';
+import { requireOwner } from '@/lib/auth-guard';
 
 export async function GET() {
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
+
   const results: Record<string, unknown>[] = [];
   const cfg = await getDigiflazz();
   const proxyUrl = process.env.DIGIFLAZZ_PROXY_URL || '';
@@ -10,10 +14,10 @@ export async function GET() {
 
   results.push({
     step: 'ENV',
-    username: cfg.username ? cfg.username.substring(0, 4) + '***' : 'KOSONG',
-    apiKey: cfg.apiKey ? cfg.apiKey.substring(0, 8) + '***' : 'KOSONG',
-    prodKey: cfg.prodKey ? cfg.prodKey.substring(0, 8) + '***' : 'KOSONG',
-    proxyUrl: proxyUrl || 'TIDAK ADA',
+    username: cfg.username ? cfg.username.substring(0, 3) + '***' : 'KOSONG',
+    apiKey: cfg.apiKey ? 'SET' : 'KOSONG',
+    prodKey: cfg.prodKey ? 'SET' : 'KOSONG',
+    proxyUrl: proxyUrl ? 'SET' : 'TIDAK ADA',
     proxySecret: proxySecret ? 'SET' : 'KOSONG',
     testing: process.env.DIGIFLAZZ_TESTING,
   });

@@ -15,14 +15,15 @@ BEGIN
   END LOOP;
 END $$;
 
--- ============ FUNGSI is_owner — baca dari auth.users, BUKAN profiles ============
--- Membaca dari auth.users (tanpa RLS) → menghindari infinite recursion
+-- ============ FUNGSI is_owner — baca dari raw_app_meta_data (aman, server-only) ============
 create or replace function public.is_owner() returns boolean
-language sql stable security definer as $$
+language sql stable security definer
+set search_path = public, auth
+as $$
   select exists (
     select 1 from auth.users
     where id = auth.uid()
-    and raw_user_meta_data->>'role' = 'owner'
+    and raw_app_meta_data->>'role' = 'owner'
   );
 $$;
 
@@ -57,9 +58,9 @@ on conflict (id) do update
       status = 'approved',
       updated_at = now();
 
--- Pastikan auth metadata juga ada role=owner (ini yang dibaca is_owner)
+-- Pastikan auth app_metadata juga ada role=owner (ini yang dibaca is_owner)
 update auth.users
-set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || '{"role": "owner"}'::jsonb
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role": "owner", "status": "approved"}'::jsonb
 where email = 'dayamartweb@gmail.com';
 
 -- ============ SETTINGS ============
@@ -214,45 +215,56 @@ create table if not exists public.sync_logs (
   created_at timestamptz default now()
 );
 
--- ============ RLS: BACA untuk semua login, TULIS hanya owner ============
--- Untuk tabel-tabel NON-profiles, pakai is_owner() (aman, baca auth.users)
+-- ============ RLS: BACA publik / terautentikasi untuk storefront, TULIS hanya owner ============
 do $$
 declare t text;
 begin
   foreach t in array array[
-    'settings','products','product_plans','game_input_templates',
-    'nokos_apps','nokos_countries','faqs','message_templates','banners',
-    'provider_balances','sync_logs'
+    'products','product_plans','game_input_templates',
+    'nokos_apps','nokos_countries','faqs','banners'
   ]
   loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists sel_auth on public.%I', t);
+    execute format('drop policy if exists sel_public on public.%I', t);
     execute format(
-      'create policy sel_auth on public.%I for select to authenticated using (true)', t
+      'create policy sel_public on public.%I for select to anon, authenticated using (true)', t
     );
     execute format('drop policy if exists own_write on public.%I', t);
     execute format(
       'create policy own_write on public.%I for all to authenticated using (public.is_owner()) with check (public.is_owner())', t
     );
   end loop;
+
+  foreach t in array array['settings','provider_balances','sync_logs']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists sel_auth on public.%I', t);
+    execute format('drop policy if exists own_write on public.%I', t);
+    execute format(
+      'create policy own_write on public.%I for all to authenticated using (public.is_owner()) with check (public.is_owner())', t
+    );
+  end loop;
+
+  execute 'alter table public.message_templates enable row level security';
+  execute 'drop policy if exists sel_auth on public.message_templates';
+  execute 'create policy sel_auth on public.message_templates for select to authenticated using (true)';
+  execute 'drop policy if exists own_write on public.message_templates';
+  execute 'create policy own_write on public.message_templates for all to authenticated using (public.is_owner()) with check (public.is_owner())';
 end $$;
 
--- ============ PROFILES RLS (policy bersih, TANPA recursion) ============
+-- ============ PROFILES RLS ============
 alter table public.profiles enable row level security;
 
--- Semua user login bisa baca profiles
 create policy profiles_sel on public.profiles
-  for select to authenticated using (true);
+  for select to authenticated using (auth.uid() = id or public.is_owner());
 
--- Insert: hanya untuk diri sendiri (register)
 create policy profiles_ins on public.profiles
-  for insert to authenticated with check (auth.uid() = id);
+  for insert to authenticated with check (auth.uid() = id and coalesce(role, 'user') = 'user' and coalesce(status, 'pending') = 'pending');
 
--- Update: diri sendiri ATAU owner (is_owner sekarang baca auth.users, bukan profiles)
 create policy profiles_upd on public.profiles
   for update to authenticated using (auth.uid() = id or public.is_owner());
 
--- Delete: hanya owner, tidak bisa hapus diri sendiri
 create policy profiles_del on public.profiles
   for delete to authenticated using (public.is_owner() and id <> auth.uid());
 
@@ -263,10 +275,10 @@ create policy orders_sel on public.orders for select to authenticated
   using (public.is_owner() or user_id = auth.uid());
 drop policy if exists orders_ins on public.orders;
 create policy orders_ins on public.orders for insert to authenticated
-  with check (true);
+  with check (public.is_owner());
 drop policy if exists orders_upd on public.orders;
 create policy orders_upd on public.orders for update to authenticated
-  using (public.is_owner() or user_id = auth.uid());
+  using (public.is_owner());
 
 -- ============ STORAGE ============
 insert into storage.buckets (id, name, public)
@@ -283,13 +295,22 @@ create policy storage_read on storage.objects for select to public
   using (bucket_id in ('brand-logos', 'avatars', 'banners', 'products'));
 drop policy if exists storage_write on storage.objects;
 create policy storage_write on storage.objects for insert to authenticated
-  with check (bucket_id in ('brand-logos', 'avatars', 'banners', 'products'));
+  with check (
+    (bucket_id in ('brand-logos', 'banners', 'products') and public.is_owner())
+    or (bucket_id = 'avatars' and (public.is_owner() or (storage.foldername(name))[1] = auth.uid()::text))
+  );
 drop policy if exists storage_upd on storage.objects;
 create policy storage_upd on storage.objects for update to authenticated
-  using (bucket_id in ('brand-logos', 'avatars', 'banners', 'products'));
+  using (
+    (bucket_id in ('brand-logos', 'banners', 'products') and public.is_owner())
+    or (bucket_id = 'avatars' and (public.is_owner() or (storage.foldername(name))[1] = auth.uid()::text))
+  );
 drop policy if exists storage_del on storage.objects;
 create policy storage_del on storage.objects for delete to authenticated
-  using (bucket_id in ('brand-logos', 'avatars', 'banners', 'products'));
+  using (
+    (bucket_id in ('brand-logos', 'banners', 'products') and public.is_owner())
+    or (bucket_id = 'avatars' and (public.is_owner() or (storage.foldername(name))[1] = auth.uid()::text))
+  );
 
 -- ============ SELESAI ============
 -- Sekarang is_owner() baca dari auth.users metadata (bukan profiles),

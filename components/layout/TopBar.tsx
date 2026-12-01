@@ -25,6 +25,8 @@ export default function TopBar() {
   useEffect(() => {
     const supabase = createClient();
 
+    let isOwner = false;
+
     const loadUser = async () => {
       try {
         const { data: { user: authUser } } = await supabase.auth.getUser();
@@ -38,6 +40,7 @@ export default function TopBar() {
             .single();
 
           if (profile) {
+            isOwner = profile.role === 'owner';
             setUser({
               id: authUser.id,
               username: profile.username || authUser.email?.split('@')[0] || 'User',
@@ -46,22 +49,37 @@ export default function TopBar() {
               role: profile.role,
             });
           } else {
-            // Profile belum ada di DB — fallback ke auth user_metadata
+            // Profile belum ada di DB — fallback ke app_metadata saja
             const meta = authUser.user_metadata || {};
+            const appRole = authUser.app_metadata?.role === 'owner' ? 'owner' : 'user';
+            isOwner = appRole === 'owner';
             setUser({
               id: authUser.id,
               username: meta.username || authUser.email?.split('@')[0] || 'User',
               email: authUser.email || '',
               avatar_url: meta.avatar_url || null,
-              role: meta.role || 'user',
+              role: appRole,
             });
           }
+          if (isOwner) loadNotifCount();
         }
       } catch {
         // Supabase not configured yet — silently fail
       } finally {
         setLoading(false);
       }
+    };
+
+    // Load notification count setiap 30 detik (hanya owner)
+    const loadNotifCount = async () => {
+      if (!isOwner) return;
+      try {
+        const { count } = await supabase
+          .from('notifications')
+          .select('*', { count: 'exact', head: true })
+          .eq('is_read', false);
+        setUnreadCount(count || 0);
+      } catch { /* ignore */ }
     };
 
     loadUser();
@@ -71,22 +89,13 @@ export default function TopBar() {
       if (session?.user) {
         loadUser();
       } else {
+        isOwner = false;
         setUser(null);
+        setUnreadCount(0);
         setLoading(false);
       }
     });
 
-    // Load notification count setiap 30 detik
-    const loadNotifCount = async () => {
-      try {
-        const { count } = await supabase
-          .from('notifications')
-          .select('*', { count: 'exact', head: true })
-          .eq('is_read', false);
-        setUnreadCount(count || 0);
-      } catch { /* ignore */ }
-    };
-    loadNotifCount();
     const interval = setInterval(loadNotifCount, 30000);
 
     return () => {

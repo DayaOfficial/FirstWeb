@@ -1,32 +1,42 @@
 import { NextResponse } from 'next/server';
 import { cancelOrder, createOrder, getOrder, SmsCodeError } from '@/lib/smscode';
 import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 
 /**
  * POST /api/nokos/order/[id]/change
- *
- * Ganti nomor:
- * 1. Cek OTP belum masuk (jika sudah masuk, tidak bisa diganti)
- * 2. Cek cooldown minimal 2 menit dari SMSCode
- * 3. Tandai meta.smscode_changing = true agar polling tidak menganggap order dibatalkan
- * 4. Cancel nomor lama di SMSCode -> request nomor baru (3x retry) tanpa bayar lagi
- * 5. Update meta dengan nomor baru atau tandai failed jika stok kosong
  */
 export async function POST(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+  const user = auth.user;
+
   const { id } = await params;
   const sb = createServiceClient();
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, meta, amount, payment_status, process_status, created_at')
+    .select('id, user_id, module, meta, amount, payment_status, process_status, created_at')
     .eq('id', id)
     .single();
 
-  if (!order?.meta?.smscode_order_id) {
+  if (!order) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  if (order.user_id !== user.id && !(await isOwnerUser(user.id))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
+  if (order.module !== 'nokos' || !order.meta?.smscode_order_id) {
+    return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  if (order.meta.smscode_changing) {
+    return NextResponse.json({ error: 'Sedang memproses ganti nomor, mohon tunggu.' }, { status: 409 });
   }
 
   if (order.payment_status !== 'paid') {

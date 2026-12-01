@@ -27,13 +27,17 @@ export async function processSmm(orderId: string): Promise<ProcessSmmResult> {
   // 1. Ambil order
   const { data: order, error: orderErr } = await sb
     .from('orders')
-    .select('id, module, product_id, buyer_input, quantity, process_status, provider_ref, meta')
+    .select('id, module, payment_status, product_id, buyer_input, quantity, process_status, provider_ref, meta')
     .eq('id', orderId)
     .single();
 
   if (orderErr || !order) {
     console.error('[processSmm] Order tidak ditemukan:', orderId, orderErr?.message);
     return { ok: false, error: 'Order tidak ditemukan' };
+  }
+
+  if (order.payment_status !== 'paid') {
+    return { ok: false, error: 'Order belum dibayar' };
   }
 
   if (order.module !== 'sprintpedia') {

@@ -1,20 +1,10 @@
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
 import { syncSprintPedia } from '@/app/api/owner/products/sync-sprintpedia/route';
+import { isCronAuthorized } from '@/lib/auth-guard';
 
-/**
- * GET /api/cron/sync-sprintpedia
- *
- * Cron job: Auto-sinkronisasi layanan SprintPedia setiap 24 jam.
- * Dilindungi oleh CRON_SECRET bearer token.
- *
- * Konfigurasi di vercel.json:
- *   crons: [{ path: "/api/cron/sync-sprintpedia", schedule: "0 3 * * *" }]
- *   (setiap hari jam 03:00 WIB)
- */
 export async function GET(req: Request) {
-  const auth = req.headers.get('authorization');
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 

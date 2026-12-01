@@ -1,26 +1,12 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 export async function POST(req: Request) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
-
-    // Cek owner role
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    const role = profile?.role || user.user_metadata?.role;
-    if (role !== 'owner') {
-      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-    }
+    const auth = await requireOwner();
+    if (auth.response) return auth.response;
+    const user = auth.user;
 
     const { userId, confirmUsername } = await req.json();
 

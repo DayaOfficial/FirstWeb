@@ -1,27 +1,23 @@
-import { createClient } from '@/lib/supabase/server';
 import { getNPay, getSettings } from '@/lib/server-config';
 import { createNPayQris, listNPayQris } from '@/lib/npay';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
 /**
  * GET /api/debug/npay
  *
- * Endpoint diagnostik untuk debug koneksi NPay.
- * Hanya bisa diakses oleh owner.
+ * Endpoint diagnostik untuk debug koneksi NPay (khusus owner).
  */
 export async function GET() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || user.user_metadata?.role !== 'owner') {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const result: Record<string, any> = {};
 
-  // 1. Cek credentials
+  // 1. Cek credentials (status saja, tanpa membocorkan substring kunci)
   const npay = await getNPay();
-  result.licenseKey = npay.licenseKey ? `${npay.licenseKey.substring(0, 8)}...${npay.licenseKey.slice(-4)}` : '(KOSONG!)';
-  result.webhookSecret = npay.webhookSecret ? `${npay.webhookSecret.substring(0, 8)}...${npay.webhookSecret.slice(-4)}` : '(KOSONG!)';
+  result.licenseKey = npay.licenseKey ? 'SET' : '(KOSONG!)';
+  result.webhookSecret = npay.webhookSecret ? 'SET' : '(KOSONG!)';
   result.qrisId = npay.qrisId || '(KOSONG!)';
   result.licenseKeyPresent = !!npay.licenseKey;
   result.webhookSecretPresent = !!npay.webhookSecret;

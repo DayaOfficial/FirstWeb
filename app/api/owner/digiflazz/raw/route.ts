@@ -1,19 +1,16 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { createClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
 
 /**
  * GET /api/owner/digiflazz/raw
  *
- * Diagnostik: menampilkan jumlah raw produk yang dikembalikan API Digiflazz
- * tanpa menyimpan apa pun. Membuktikan apakah "0 produk" karena akun atau kode.
+ * Diagnostik: menampilkan jumlah raw produk yang dikembalikan API Digiflazz (khusus owner).
  */
 export async function GET() {
-  // Auth check
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const cfg = await getDigiflazz();
   if (!cfg.username || !cfg.readKeys.length) {

@@ -1,4 +1,5 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { fetchPriceList, type DigiflazzProduct } from '@/lib/providers/digiflazz';
 import { getSettings } from '@/lib/server-config';
 import { NextResponse } from 'next/server';
@@ -47,16 +48,9 @@ function mapCategory(cat: string): string {
 }
 
 export async function POST() {
-  // Auth check: hanya owner
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from('profiles').select('role').eq('id', user.id).single();
-  if (profile?.role !== 'owner' && user.user_metadata?.role !== 'owner') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
+  // Auth check: hanya owner (terverifikasi dari profiles DB)
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const sb = createServiceClient();
 
@@ -80,10 +74,11 @@ export async function POST() {
       }, { status: 400 });
     }
 
-    // === Read global markup setting ===
+    // === Read global markup setting (izinkan 0%) ===
     const markupSettings = await getSettings(['digiflazz_markup_percent', 'digiflazz_markup_type']);
     const markupType = markupSettings.digiflazz_markup_type || 'percent'; // 'percent' or 'nominal'
-    const markupValue = Number(markupSettings.digiflazz_markup_percent) || 15; // default 15%
+    const rawMarkup = markupSettings.digiflazz_markup_percent;
+    const markupValue = rawMarkup !== undefined && rawMarkup !== '' ? Number(rawMarkup) : 15;
 
     function calcSellPrice(modal: number): number {
       if (markupType === 'nominal') return Math.round(modal + markupValue);

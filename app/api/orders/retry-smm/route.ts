@@ -1,4 +1,5 @@
-import { createClient, createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireOwner } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 import { processSmm } from '@/lib/process-smm';
 
@@ -7,26 +8,10 @@ import { processSmm } from '@/lib/process-smm';
  * 
  * Retry semua order SMM yang sudah dibayar tapi belum diproses.
  * Hanya untuk owner.
- * 
- * Ini mengatasi kasus di mana:
- * 1. simulate-paid versi lama tidak memanggil processSmm
- * 2. Webhook gagal karena self-fetch pattern
- * 3. SprintPedia API sempat down saat order dibayar
  */
-export async function POST(req: Request) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-
-  // Cek role owner
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-  if (profile?.role !== 'owner') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
+export async function POST() {
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const sb = createServiceClient();
 

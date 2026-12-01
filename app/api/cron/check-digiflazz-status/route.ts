@@ -2,20 +2,12 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
+import { isCronAuthorized } from '@/lib/auth-guard';
 
-/**
- * GET /api/cron/check-digiflazz-status
- *
- * Cek status transaksi Digiflazz yang masih Pending/Processing.
- * Dipanggil manual atau bisa dijadikan cron harian.
- * Alternatif webhook: polling status via Digiflazz inquiry API.
- */
 export const maxDuration = 30;
 
 export async function GET(req: Request) {
-  // Auth: CRON_SECRET atau owner session
-  const auth = req.headers.get('authorization');
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 

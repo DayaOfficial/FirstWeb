@@ -1,25 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/server';
+import { requireUser, requireOwner } from '@/lib/auth-guard';
 
-// GET — read all templates
+// GET — read all templates (logged-in users)
 export async function GET() {
-  const supabase = await createClient();
-  const { data, error } = await supabase.from('message_templates').select('*').order('template_key');
+  const auth = await requireUser();
+  if (auth.response) return auth.response;
+
+  const sb = createServiceClient();
+  const { data, error } = await sb.from('message_templates').select('*').order('template_key');
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json(data);
 }
 
-// PUT — update a specific template
+// PUT — update a specific template (owner only)
 export async function PUT(req: NextRequest) {
-  const supabase = await createClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-  if (profile?.role !== 'owner' && user.user_metadata?.role !== 'owner') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const body = await req.json();
   const { template_key, content } = body;
@@ -28,7 +25,8 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'template_key and content required' }, { status: 400 });
   }
 
-  const { error } = await supabase.from('message_templates')
+  const sb = createServiceClient();
+  const { error } = await sb.from('message_templates')
     .update({ content, updated_at: new Date().toISOString() })
     .eq('template_key', template_key);
 
@@ -36,17 +34,10 @@ export async function PUT(req: NextRequest) {
   return NextResponse.json({ success: true });
 }
 
-// POST — reset template to default
+// POST — reset template to default (owner only)
 export async function POST(req: NextRequest) {
-  const supabase = await createClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-  if (profile?.role !== 'owner' && user.user_metadata?.role !== 'owner') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  const auth = await requireOwner();
+  if (auth.response) return auth.response;
 
   const body = await req.json();
   const { template_key } = body;
@@ -58,7 +49,8 @@ export async function POST(req: NextRequest) {
   };
 
   if (template_key && defaults[template_key]) {
-    await supabase.from('message_templates')
+    const sb = createServiceClient();
+    await sb.from('message_templates')
       .update({ content: defaults[template_key], updated_at: new Date().toISOString() })
       .eq('template_key', template_key);
   }
