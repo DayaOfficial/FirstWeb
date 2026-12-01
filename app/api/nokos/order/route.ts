@@ -128,7 +128,7 @@ export async function POST(req: Request) {
   }).eq('id', order.id);
 
   return NextResponse.json({
-    error: `Gagal mendapatkan nomor setelah ${MAX_RETRIES}x percobaan: ${lastError}. Pembayaran Anda tercatat dan akan di-refund oleh admin.`,
+    error: `Gagal mendapatkan nomor setelah ${MAX_RETRIES}x percobaan (stok kosong / tidak tersedia): ${lastError}. Karena pembayaran langsung tanpa saldo akun, silakan hubungi WhatsApp Owner untuk refund atau dibantu pembeliannya.`,
     needs_refund: true,
   }, { status: 422 });
 }

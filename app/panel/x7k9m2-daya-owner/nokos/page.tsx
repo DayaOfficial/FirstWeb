@@ -71,16 +71,23 @@ export default function NokosOwnerPage() {
                   <p className="text-xs text-primary font-mono mt-0.5">{o.meta.phone_number}</p>
                 )}
               </div>
-              <div className="text-right">
+              <div className="text-right flex flex-col items-end gap-1">
                 <p className="text-sm font-bold text-primary">{formatRupiah(o.amount)}</p>
-                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                  o.process_status === 'success' ? 'bg-green-50 text-green-700' :
-                  o.process_status === 'canceled' ? 'bg-red-50 text-red-700' :
-                  o.process_status === 'processing' ? 'bg-blue-50 text-blue-700' :
-                  'bg-gray-100 text-gray-600'
-                }`}>
-                  {o.meta?.smscode_status || o.process_status}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                  {o.meta?.needs_refund && o.payment_status === 'paid' && o.process_status !== 'success' && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                      Perlu Refund
+                    </span>
+                  )}
+                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                    o.process_status === 'success' ? 'bg-green-50 text-green-700' :
+                    o.process_status === 'canceled' || o.process_status === 'failed' ? 'bg-red-50 text-red-700' :
+                    o.process_status === 'processing' ? 'bg-blue-50 text-blue-700' :
+                    'bg-gray-100 text-gray-600'
+                  }`}>
+                    {o.meta?.smscode_status || o.process_status}
+                  </span>
+                </div>
               </div>
             </div>
           ))}

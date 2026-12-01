@@ -82,6 +82,7 @@ export async function POST(req: Request) {
 
   if (event === 'order.expired' || event === 'order.canceled') {
     meta.smscode_status = event === 'order.expired' ? 'EXPIRED' : 'CANCELED';
+    if (!meta.otp_code) meta.needs_refund = true;
     await sb.from('orders').update({
       process_status: 'canceled',
       meta,

@@ -8,7 +8,7 @@ import { createServiceClient } from '@/lib/supabase/server';
  * Poll status order SMSCode.
  * [id] = DayaMart order ID (UUID)
  *
- * Returns: status, otp_code, phone_number, can_cancel, etc.
+ * Returns: status, otp_code, phone_number, order_code, product_name, amount, etc.
  */
 export async function GET(
   _req: Request,
@@ -19,12 +19,68 @@ export async function GET(
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, meta, process_status')
+    .select('id, order_code, product_name, amount, payment_status, process_status, meta')
     .eq('id', id)
     .single();
 
-  if (!order || !order.meta?.smscode_order_id) {
+  if (!order) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
+  }
+
+  const baseInfo = {
+    order_code: order.order_code,
+    product_name: order.product_name,
+    amount: Number(order.amount || 0),
+    error: (order.meta?.smscode_error as string) || null,
+    needs_refund: Boolean(order.meta?.needs_refund),
+  };
+
+  // Order gagal sebelum dapat nomor (atau tidak punya smscode_order_id)
+  if (!order.meta?.smscode_order_id) {
+    if (order.process_status === 'failed') {
+      return NextResponse.json({
+        ok: true,
+        ...baseInfo,
+        status: 'FAILED',
+        phone_number: null,
+        otp_code: null,
+        needs_refund: true,
+      });
+    }
+    if (order.process_status === 'canceled') {
+      return NextResponse.json({
+        ok: true,
+        ...baseInfo,
+        status: 'CANCELED',
+        phone_number: null,
+        otp_code: null,
+      });
+    }
+    if (order.payment_status === 'paid' && order.process_status === 'processing') {
+      return NextResponse.json({
+        ok: true,
+        ...baseInfo,
+        status: 'FAILED',
+        phone_number: null,
+        otp_code: null,
+        needs_refund: true,
+        error: baseInfo.error || 'Nomor belum dipesan secara otomatis (pembayaran terputus). Silakan hubungi WhatsApp Owner untuk dibantu pembeliannya atau refund.',
+      });
+    }
+    return NextResponse.json({ error: 'Order SMSCode belum tersedia' }, { status: 404 });
+  }
+
+  // Order sudah berstatus failed (misalnya ganti nomor gagal karena stok kosong)
+  if (order.process_status === 'failed') {
+    return NextResponse.json({
+      ok: true,
+      ...baseInfo,
+      smscode_order_id: order.meta.smscode_order_id,
+      status: 'FAILED',
+      phone_number: order.meta.phone_number || null,
+      otp_code: null,
+      needs_refund: true,
+    });
   }
 
   try {
@@ -47,6 +103,9 @@ export async function GET(
       processStatus = 'success';
     } else if (smsOrder.status === 'CANCELED' || smsOrder.status === 'EXPIRED') {
       processStatus = 'canceled';
+      if (!smsOrder.otp_code && !order.meta?.otp_code) {
+        metaUpdate.needs_refund = true;
+      }
     }
 
     if (processStatus !== order.process_status || smsOrder.otp_code) {
@@ -59,6 +118,7 @@ export async function GET(
 
     return NextResponse.json({
       ok: true,
+      ...baseInfo,
       smscode_order_id: smsOrder.id,
       status: smsOrder.status,
       phone_number: smsOrder.phone_number,
@@ -69,6 +129,7 @@ export async function GET(
       can_finish: smsOrder.status === 'OTP_RECEIVED',
       number_obtained_at: order.meta?.smscode_number_obtained_at || null,
       change_count: order.meta?.change_count || 0,
+      needs_refund: Boolean(metaUpdate.needs_refund),
     });
   } catch (err) {
     if (err instanceof SmsCodeError) {

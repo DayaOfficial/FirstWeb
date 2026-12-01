@@ -10,6 +10,7 @@ import {
 import { formatRupiah } from '@/lib/utils';
 import { getServiceLogoUrl, stringToColor } from '@/lib/service-logos';
 import PaymentStep from '@/components/checkout/payment-step';
+import NokosSupportNotice from '@/components/nokos/nokos-support-notice';
 
 export default function NokosPageWrapper() {
   return (
@@ -74,9 +75,22 @@ function NokosPage() {
   const [changingNumber, setChangingNumber] = useState(false);
   const [numberObtainedAt, setNumberObtainedAt] = useState<number>(0);
   const [cooldownLeft, setCooldownLeft] = useState(0);
+  const [ownerWa, setOwnerWa] = useState('087800001232');
+  const [smsErrorMsg, setSmsErrorMsg] = useState('');
+
+  /* ── Load Owner WhatsApp contact ── */
+  useEffect(() => {
+    fetch('/api/store/contact')
+      .then(r => (r.ok ? r.json() : {}))
+      .then((s: { owner_wa?: string }) => {
+        if (s.owner_wa) setOwnerWa(s.owner_wa);
+      })
+      .catch(() => {});
+  }, []);
 
   /* ── Restore from session ── */
   useEffect(() => {
+    if (searchParams.get('resume')) return;
     try {
       const raw = sessionStorage.getItem('daya_pending_nokos');
       if (raw) {
@@ -86,27 +100,34 @@ function NokosPage() {
           setSelectedService(p.selectedService);
           setSelectedCountry(p.selectedCountry);
           setSelectedProduct(p.selectedProduct);
+          if (p.smsErrorMsg) setSmsErrorMsg(p.smsErrorMsg);
+          if (p.numberObtainedAt) setNumberObtainedAt(Number(p.numberObtainedAt));
           if (p.step === 'number' || p.step === 'done') {
             setPhoneNumber(p.phoneNumber || '');
             setOtpCode(p.otpCode || '');
-            setSmsStatus(p.smsStatus || 'ACTIVE');
+            const status = p.smsStatus || 'ACTIVE';
+            setSmsStatus(status);
             setShowNumberStep(true);
+            if (!p.otpCode && !['COMPLETED', 'CANCELED', 'EXPIRED', 'FAILED'].includes(status)) {
+              setPollingActive(true);
+            }
           } else {
             setShowPayment(true);
           }
         }
       }
     } catch { /* ignore */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const persist = useCallback((extra: Record<string, unknown> = {}) => {
     try {
       sessionStorage.setItem('daya_pending_nokos', JSON.stringify({
         paymentData, selectedService, selectedCountry, selectedProduct,
-        phoneNumber, otpCode, smsStatus, ...extra,
+        phoneNumber, otpCode, smsStatus, smsErrorMsg, numberObtainedAt, ...extra,
       }));
     } catch { /* ignore */ }
-  }, [paymentData, selectedService, selectedCountry, selectedProduct, phoneNumber, otpCode, smsStatus]);
+  }, [paymentData, selectedService, selectedCountry, selectedProduct, phoneNumber, otpCode, smsStatus, smsErrorMsg, numberObtainedAt]);
 
   /* ── 2-minute cooldown timer ── */
   const COOLDOWN_MS = 2 * 60 * 1000;
@@ -146,18 +167,23 @@ function NokosPage() {
 
         const pd = {
           orderId: resumeId,
-          orderCode: '',
+          orderCode: json.order_code || '',
           qrString: null,
           qrImage: null,
           testMode: false,
-          amount: 0,
+          amount: json.amount || 0,
           totalPayment: null,
           expiresAt: null,
-          productName: 'Nokos (Resume)',
+          productName: json.product_name || 'Nokos (Resume)',
         };
         setPaymentData(pd);
+        setSmsErrorMsg(json.error || '');
 
-        if (json.phone_number) {
+        if (json.status === 'FAILED') {
+          setPhoneNumber(json.phone_number || '');
+          setSmsStatus('FAILED');
+          setShowNumberStep(true);
+        } else if (json.phone_number) {
           setPhoneNumber(json.phone_number);
           setOtpCode(json.otp_code || '');
           setSmsStatus(json.status || 'ACTIVE');
@@ -168,8 +194,13 @@ function NokosPage() {
           if (!json.otp_code && json.status !== 'COMPLETED' && json.status !== 'CANCELED' && json.status !== 'EXPIRED') {
             setPollingActive(true);
           }
+        } else if (json.status === 'CANCELED' || json.status === 'EXPIRED') {
+          setSmsStatus(json.status);
+          setShowNumberStep(true);
         } else {
-          setShowPayment(true);
+          setSmsStatus('FAILED');
+          setSmsErrorMsg(json.error || 'Nomor belum tersedia. Hubungi WhatsApp Owner untuk refund atau dibantu pembeliannya.');
+          setShowNumberStep(true);
         }
       } catch {
         if (!cancelled) alert('Gagal memuat pesanan. Coba lagi.');
@@ -312,24 +343,30 @@ function NokosPage() {
       });
       const json = await res.json();
       if (json.ok && json.phone_number) {
+        const obtainedAt = Date.now();
         setPhoneNumber(json.phone_number);
         setSmsStatus(json.status || 'ACTIVE');
-        setNumberObtainedAt(Date.now());
+        setSmsErrorMsg('');
+        setNumberObtainedAt(obtainedAt);
         setShowPayment(false);
         setShowNumberStep(true);
         setPollingActive(true);
-        persist({ step: 'number', phoneNumber: json.phone_number, smsStatus: json.status || 'ACTIVE' });
-      } else if (json.needs_refund) {
+        persist({ step: 'number', phoneNumber: json.phone_number, smsStatus: json.status || 'ACTIVE', smsErrorMsg: '', numberObtainedAt: obtainedAt });
+      } else {
+        const errText = json.error || 'Gagal mendapatkan nomor (stok kosong / tidak tersedia).';
+        setSmsErrorMsg(errText);
         setSmsStatus('FAILED');
         setShowPayment(false);
         setShowNumberStep(true);
-        persist({ step: 'number', smsStatus: 'FAILED' });
-        alert(json.error || 'Gagal mendapatkan nomor. Pembayaran akan di-refund.');
-      } else {
-        alert('Gagal mendapatkan nomor: ' + (json.error || 'Coba lagi'));
+        persist({ step: 'number', smsStatus: 'FAILED', smsErrorMsg: errText });
       }
     } catch {
-      alert('Gagal: Kesalahan jaringan. Coba buka kembali dari riwayat transaksi.');
+      const netErr = 'Terjadi kesalahan jaringan saat memproses nomor. Buka Riwayat Transaksi atau hubungi WhatsApp Owner.';
+      setSmsErrorMsg(netErr);
+      setSmsStatus('FAILED');
+      setShowPayment(false);
+      setShowNumberStep(true);
+      persist({ step: 'number', smsStatus: 'FAILED', smsErrorMsg: netErr });
     }
   }, [paymentData, selectedProduct, persist]);
 
@@ -342,12 +379,15 @@ function NokosPage() {
         const json = await res.json();
         if (!json.ok) return;
         setSmsStatus(json.status);
+        if (json.error) setSmsErrorMsg(json.error);
         if (json.otp_code) {
           setOtpCode(json.otp_code);
           setPollingActive(false);
           persist({ otpCode: json.otp_code, smsStatus: json.status });
         }
-        if (json.status === 'CANCELED' || json.status === 'EXPIRED') setPollingActive(false);
+        if (json.status === 'CANCELED' || json.status === 'EXPIRED' || json.status === 'FAILED') {
+          setPollingActive(false);
+        }
       } catch { /* ignore */ }
     };
     poll();
@@ -378,19 +418,23 @@ function NokosPage() {
       alert(`Tunggu ${cooldownLeft} detik lagi sebelum bisa membatalkan.`);
       return;
     }
-    if (!confirm('Batalkan pesanan? Nomor akan dilepas dan saldo SMSCode dikembalikan.')) return;
+    if (!confirm('Batalkan pesanan Nokos ini? Karena pembayaran langsung tanpa saldo akun, setelah dibatalkan silakan hubungi WhatsApp Owner untuk refund atau dibantu pembeliannya.')) return;
     setCanceling(true);
     try {
       const res = await fetch(`/api/nokos/order/${paymentData.orderId}/cancel`, { method: 'POST' });
       const json = await res.json();
       if (json.wait_seconds) {
         alert(`Tunggu ${json.wait_seconds} detik lagi sebelum bisa membatalkan.`);
+      } else if (!res.ok || !json.ok) {
+        alert(json.error || 'Gagal membatalkan pesanan. Coba lagi.');
       } else {
         setSmsStatus('CANCELED');
         setPollingActive(false);
         sessionStorage.removeItem('daya_pending_nokos');
       }
-    } catch { /* */ }
+    } catch {
+      alert('Gagal: Kesalahan jaringan.');
+    }
     setCanceling(false);
   };
   const handleChangeNumber = async () => {
@@ -407,12 +451,20 @@ function NokosPage() {
       if (json.wait_seconds) {
         alert(`Tunggu ${json.wait_seconds} detik lagi sebelum bisa ganti nomor.`);
       } else if (json.ok && json.phone_number) {
+        const obtainedAt = Date.now();
         setPhoneNumber(json.phone_number);
         setOtpCode('');
+        setSmsErrorMsg('');
         setSmsStatus(json.status || 'ACTIVE');
-        setNumberObtainedAt(Date.now());
+        setNumberObtainedAt(obtainedAt);
         setPollingActive(true);
-        persist({ step: 'number', phoneNumber: json.phone_number, otpCode: '', smsStatus: json.status || 'ACTIVE' });
+        persist({ step: 'number', phoneNumber: json.phone_number, otpCode: '', smsStatus: json.status || 'ACTIVE', smsErrorMsg: '', numberObtainedAt: obtainedAt });
+      } else if (json.needs_refund) {
+        const errText = json.error || 'Gagal mendapatkan nomor baru (stok kosong). Nomor lama sudah dibatalkan.';
+        setSmsErrorMsg(errText);
+        setSmsStatus('FAILED');
+        setPollingActive(false);
+        persist({ step: 'number', smsStatus: 'FAILED', smsErrorMsg: errText });
       } else {
         alert(json.error || 'Gagal ganti nomor. Coba lagi.');
       }
@@ -429,7 +481,8 @@ function NokosPage() {
   const resetAll = () => {
     setSelectedService(null); setSelectedCountry(null); setSelectedOperator(null); setSelectedProduct(null);
     setCountries([]); setOperators([]); setProducts([]);
-    setPaymentData(null); setPhoneNumber(''); setOtpCode(''); setSmsStatus('');
+    setPaymentData(null); setPhoneNumber(''); setOtpCode(''); setSmsStatus(''); setSmsErrorMsg('');
+    setNumberObtainedAt(0);
     setShowPayment(false); setShowNumberStep(false); setPollingActive(false);
     setSearchService(''); setSearchCountry('');
     sessionStorage.removeItem('daya_pending_nokos');
@@ -482,17 +535,17 @@ function NokosPage() {
             {isFailed && <XCircle size={56} className="mx-auto mb-3 text-error" />}
             {!isDone && !isCanceled && !isFailed && <Loader2 size={56} className="mx-auto mb-3 text-primary animate-spin" />}
             <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
-              {isDone ? 'Selesai!' : isCanceled ? 'Dibatalkan' : isFailed ? 'Gagal Mendapatkan Nomor' : 'Menunggu Kode OTP...'}
+              {isDone ? 'Selesai!' : smsStatus === 'EXPIRED' ? 'Waktu Habis' : isCanceled ? 'Dibatalkan' : isFailed ? 'Gagal Mendapatkan Nomor' : 'Menunggu Kode OTP...'}
             </h2>
-            {isFailed && (
-              <p className="text-sm text-error mt-2">
-                Gagal mendapatkan nomor virtual. Pembayaran Anda akan di-refund oleh admin.
-              </p>
-            )}
-            {selectedService && selectedCountry && (
+            {selectedService && selectedCountry ? (
               <p className="text-sm text-on-surface-variant mt-1">
                 {selectedService.name} — {selectedCountry.emoji} {selectedCountry.name}
               </p>
+            ) : paymentData?.productName ? (
+              <p className="text-sm text-on-surface-variant mt-1">{paymentData.productName}</p>
+            ) : null}
+            {paymentData?.orderCode && (
+              <p className="text-xs text-on-surface-variant font-mono mt-0.5">{paymentData.orderCode}</p>
             )}
           </div>
 
@@ -571,7 +624,24 @@ function NokosPage() {
                   ? `Batalkan (tunggu ${Math.floor(cooldownLeft / 60)}:${(cooldownLeft % 60).toString().padStart(2, '0')})`
                   : 'Batalkan Pesanan'}
               </button>
+
+              <p className="text-[11px] text-on-surface-variant text-center leading-relaxed">
+                Pembayaran Nokos langsung tanpa saldo akun. Jika dibatalkan atau gagal, hubungi WhatsApp Owner ({ownerWa}) untuk refund atau bantuan pembelian.
+              </p>
             </div>
+          )}
+
+          {(isFailed || isCanceled) && (
+            <NokosSupportNotice
+              variant={isFailed ? 'failed' : smsStatus === 'EXPIRED' ? 'expired' : 'canceled'}
+              ownerWa={ownerWa}
+              orderCode={paymentData?.orderCode}
+              orderId={paymentData?.orderId}
+              productName={paymentData?.productName}
+              amount={paymentData?.amount}
+              phoneNumber={phoneNumber || undefined}
+              errorDetail={isFailed ? (smsErrorMsg || undefined) : undefined}
+            />
           )}
 
           {(isDone || isCanceled || isFailed) && (
@@ -636,6 +706,8 @@ function NokosPage() {
         </h1>
         <p className="text-xs text-on-surface-variant mt-1">Nomor virtual untuk verifikasi OTP otomatis</p>
       </div>
+
+      <NokosSupportNotice variant="info" ownerWa={ownerWa} />
 
       {/* ── SERVICE ── */}
       <section>

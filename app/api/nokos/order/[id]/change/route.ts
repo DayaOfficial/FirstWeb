@@ -127,8 +127,24 @@ export async function POST(
     }
   }
 
-  // All retries failed
+  // All retries failed after old number was canceled → tandai failed agar buyer bisa ajukan refund / bantuan owner
+  const errorMsg = `Gagal mendapatkan nomor baru (stok kosong / tidak tersedia): ${lastError}. Nomor lama sudah dibatalkan. Hubungi WhatsApp Owner untuk refund atau dibantu pembeliannya.`;
+  await sb.from('orders').update({
+    process_status: 'failed',
+    meta: {
+      ...(order.meta || {}),
+      smscode_status: 'CANCELED',
+      smscode_error: errorMsg,
+      smscode_failed_at: new Date().toISOString(),
+      needs_refund: true,
+      otp_code: null,
+      otp_received_at: null,
+    },
+    updated_at: new Date().toISOString(),
+  }).eq('id', order.id);
+
   return NextResponse.json({
-    error: `Gagal mendapatkan nomor baru: ${lastError}. Nomor lama sudah di-cancel.`,
+    error: errorMsg,
+    needs_refund: true,
   }, { status: 422 });
 }

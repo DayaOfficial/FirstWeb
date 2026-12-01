@@ -40,11 +40,17 @@ export async function POST(
         ...(order.meta || {}),
         smscode_status: 'CANCELED',
         smscode_refund: result.refund_amount,
+        needs_refund: !order.meta.otp_code,
+        canceled_at: new Date().toISOString(),
       },
       updated_at: new Date().toISOString(),
     }).eq('id', order.id);
 
-    return NextResponse.json({ ok: true, refund_amount: result.refund_amount });
+    return NextResponse.json({
+      ok: true,
+      refund_amount: result.refund_amount,
+      needs_refund: !order.meta.otp_code,
+    });
   } catch (err) {
     if (err instanceof SmsCodeError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { formatRupiah, formatDate } from '@/lib/utils';
 import { createClient } from '@/lib/supabase/client';
+import NokosSupportNotice from '@/components/nokos/nokos-support-notice';
 
 interface Profile {
   id: string;
@@ -110,6 +111,16 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
+  const [ownerWa, setOwnerWa] = useState('087800001232');
+
+  useEffect(() => {
+    fetch('/api/store/contact')
+      .then(r => (r.ok ? r.json() : {}))
+      .then((s: { owner_wa?: string }) => {
+        if (s.owner_wa) setOwnerWa(s.owner_wa);
+      })
+      .catch(() => {});
+  }, []);
 
   // Auto-sync SMM order statuses saat halaman dibuka
   useEffect(() => {
@@ -591,12 +602,24 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                       </Link>
                     )}
 
-                    {/* Nokos failed — refund notice */}
-                    {order.module === 'nokos' && order.process_status === 'failed' && order.meta?.needs_refund && (
-                      <div className="w-full flex items-center gap-2 px-4 py-3 rounded-xl bg-error/10 border border-error/30 text-xs text-error font-semibold">
-                        <AlertCircle size={14} className="shrink-0" />
-                        Gagal mendapatkan nomor. Pembayaran akan di-refund oleh admin.
-                      </div>
+                    {/* Nokos failed / canceled — refund or owner assistance guidance */}
+                    {order.module === 'nokos' && order.payment_status === 'paid' && (order.process_status === 'failed' || order.process_status === 'canceled') && (
+                      <NokosSupportNotice
+                        variant={
+                          order.process_status === 'failed'
+                            ? 'failed'
+                            : order.meta?.smscode_status === 'EXPIRED'
+                            ? 'expired'
+                            : 'canceled'
+                        }
+                        ownerWa={ownerWa}
+                        orderCode={order.order_code}
+                        orderId={order.id}
+                        productName={order.product_name}
+                        amount={order.amount}
+                        phoneNumber={order.meta?.phone_number}
+                        errorDetail={order.process_status === 'failed' ? order.meta?.smscode_error : undefined}
+                      />
                     )}
 
                     {canResume && (

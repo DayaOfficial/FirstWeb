@@ -37,3 +37,14 @@ export function generateOrderCode(): string {
   const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
   return `DM-${dateStr}-${random}`;
 }
+
+export function formatWhatsAppDigits(wa: string): string {
+  const digits = (wa || '087800001232').replace(/[^0-9]/g, '');
+  if (!digits) return '6287800001232';
+  return digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
+}
+
+export function buildWhatsAppUrl(wa: string, message?: string): string {
+  const phone = formatWhatsAppDigits(wa);
+  return message ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}` : `https://wa.me/${phone}`;
+}
