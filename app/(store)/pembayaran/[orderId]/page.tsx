@@ -3,9 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Loader2, AlertCircle, ChevronRight, XCircle } from 'lucide-react';
+import { Loader2, AlertCircle, ChevronRight } from 'lucide-react';
 import PaymentStep from '@/components/checkout/payment-step';
-import NokosSupportNotice from '@/components/nokos/nokos-support-notice';
 
 export default function ResumePembayaranPage() {
   const params = useParams();
@@ -15,7 +14,6 @@ export default function ResumePembayaranPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [nokosProvisioning, setNokosProvisioning] = useState(false);
-  const [ownerWa, setOwnerWa] = useState('087800001232');
   const [orderData, setOrderData] = useState<{
     orderId: string;
     orderCode: string;
@@ -27,15 +25,6 @@ export default function ResumePembayaranPage() {
     qrImage: string | null;
     expiresAt: string;
   } | null>(null);
-
-  useEffect(() => {
-    fetch('/api/store/contact')
-      .then(r => (r.ok ? r.json() : {}))
-      .then((s: { owner_wa?: string }) => {
-        if (s.owner_wa) setOwnerWa(s.owner_wa);
-      })
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     if (!orderId) return;
@@ -136,37 +125,6 @@ export default function ResumePembayaranPage() {
         productName={orderData.productName}
         expiresAt={orderData.expiresAt}
         onSuccess={orderData.module === 'nokos' ? handleNokosSuccess : undefined}
-        failureContent={
-          orderData.module === 'nokos'
-            ? (payStatus) => (
-                <div className="max-w-md mx-auto text-center py-10 animate-fade-in space-y-5">
-                  <XCircle size={56} className="mx-auto text-error" />
-                  <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
-                    {payStatus === 'expired' ? 'Waktu Habis' : payStatus === 'canceled' ? 'Transaksi Dibatalkan' : 'Pembayaran Gagal'}
-                  </h2>
-                  <NokosSupportNotice
-                    variant={payStatus}
-                    ownerWa={ownerWa}
-                    orderCode={orderData.orderCode}
-                    orderId={orderData.orderId}
-                    productName={orderData.productName}
-                    amount={orderData.amount}
-                  />
-                  <div className="flex flex-col gap-3">
-                    <Link
-                      href="/nokos"
-                      className="w-full py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all"
-                    >
-                      Pesan Nokos Lagi
-                    </Link>
-                    <Link href="/profil" className="text-sm text-primary font-semibold hover:underline">
-                      Lihat Riwayat Transaksi →
-                    </Link>
-                  </div>
-                </div>
-              )
-            : undefined
-        }
         successContent={
           orderData.module === 'nokos' || nokosProvisioning ? (
             <div className="flex flex-col items-center justify-center py-12 text-center animate-fade-in">
