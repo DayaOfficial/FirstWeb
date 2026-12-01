@@ -1,10 +1,10 @@
 'use client';
 
-import { MessageCircle, Info, AlertCircle } from 'lucide-react';
+import { MessageCircle, AlertCircle } from 'lucide-react';
 import { buildWhatsAppUrl, formatRupiah } from '@/lib/utils';
 
 interface NokosSupportNoticeProps {
-  variant: 'info' | 'failed' | 'canceled' | 'expired';
+  variant: 'failed' | 'canceled' | 'expired';
   ownerWa: string;
   orderCode?: string;
   orderId?: string;
@@ -25,34 +25,6 @@ export default function NokosSupportNotice({
   errorDetail,
 }: NokosSupportNoticeProps) {
   const displayWa = ownerWa || '087800001232';
-
-  if (variant === 'info') {
-    const quickHelpMsg = 'Halo Admin/Owner, saya butuh bantuan terkait pembelian Nokos di DAYA MART.';
-    return (
-      <div className="bg-amber-50/80 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900">
-        <div className="flex items-start gap-2.5">
-          <Info size={16} className="text-amber-600 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong>Info Pembayaran Nokos:</strong> Pembelian menggunakan sistem{' '}
-            <strong>transfer / QRIS langsung (tidak pakai saldo akun)</strong>. Jika nomor{' '}
-            <strong>gagal didapatkan (stok kosong)</strong> atau Anda{' '}
-            <strong>membatalkan pesanan</strong>, silakan hubungi{' '}
-            <strong>WhatsApp Owner ({displayWa})</strong> untuk proses{' '}
-            <strong>refund</strong> atau <strong>dibantu pembeliannya</strong>.
-          </p>
-        </div>
-        <a
-          href={buildWhatsAppUrl(displayWa, quickHelpMsg)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-green-600 hover:bg-green-700 text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
-        >
-          <MessageCircle size={13} />
-          Chat Owner
-        </a>
-      </div>
-    );
-  }
 
   const reasonLabel =
     variant === 'failed'

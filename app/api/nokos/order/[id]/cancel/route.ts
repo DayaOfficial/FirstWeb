@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { cancelOrder, SmsCodeError } from '@/lib/smscode';
+import { cancelOrder, getOrder, SmsCodeError } from '@/lib/smscode';
 import { createServiceClient } from '@/lib/supabase/server';
 
 export async function POST(
@@ -11,7 +11,7 @@ export async function POST(
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, meta, created_at')
+    .select('id, meta, process_status, created_at')
     .eq('id', id)
     .single();
 
@@ -19,8 +19,43 @@ export async function POST(
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
+  if (order.meta.otp_code) {
+    return NextResponse.json({
+      error: 'Kode OTP sudah diterima, pesanan tidak bisa dibatalkan lagi.',
+      otp_code: order.meta.otp_code,
+    }, { status: 400 });
+  }
+
+  // Cek status live di SMSCode agar tidak membatalkan nomor yang OTP-nya sudah masuk
+  let liveOrder;
+  try {
+    liveOrder = await getOrder(Number(order.meta.smscode_order_id));
+    if (liveOrder.otp_code || liveOrder.status === 'OTP_RECEIVED' || liveOrder.status === 'COMPLETED') {
+      await sb.from('orders').update({
+        process_status: liveOrder.status === 'COMPLETED' ? 'success' : order.process_status,
+        meta: {
+          ...(order.meta || {}),
+          otp_code: liveOrder.otp_code || order.meta.otp_code,
+          otp_received_at: liveOrder.otp_received_at || order.meta.otp_received_at,
+          smscode_status: liveOrder.status,
+        },
+        updated_at: new Date().toISOString(),
+      }).eq('id', order.id);
+
+      return NextResponse.json({
+        error: 'Kode OTP sudah diterima, pesanan tidak bisa dibatalkan lagi.',
+        otp_code: liveOrder.otp_code,
+      }, { status: 400 });
+    }
+  } catch (err) {
+    if (err instanceof SmsCodeError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+    }
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+  }
+
   // Enforce 2 minute minimum before cancel
-  const obtainedAt = order.meta.smscode_number_obtained_at || order.created_at;
+  const obtainedAt = order.meta.smscode_number_obtained_at || liveOrder.created_at || order.created_at;
   const elapsed = Date.now() - new Date(obtainedAt).getTime();
   const MIN_WAIT = 2 * 60 * 1000; // 2 minutes
   if (elapsed < MIN_WAIT) {
@@ -40,7 +75,7 @@ export async function POST(
         ...(order.meta || {}),
         smscode_status: 'CANCELED',
         smscode_refund: result.refund_amount,
-        needs_refund: !order.meta.otp_code,
+        needs_refund: true,
         canceled_at: new Date().toISOString(),
       },
       updated_at: new Date().toISOString(),
@@ -49,7 +84,7 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       refund_amount: result.refund_amount,
-      needs_refund: !order.meta.otp_code,
+      needs_refund: true,
     });
   } catch (err) {
     if (err instanceof SmsCodeError) {

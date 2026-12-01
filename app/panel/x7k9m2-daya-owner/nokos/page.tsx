@@ -79,12 +79,11 @@ export default function NokosOwnerPage() {
                       Perlu Refund
                     </span>
                   )}
-                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                    o.process_status === 'success' ? 'bg-green-50 text-green-700' :
-                    o.process_status === 'canceled' || o.process_status === 'failed' ? 'bg-red-50 text-red-700' :
-                    o.process_status === 'processing' ? 'bg-blue-50 text-blue-700' :
-                    'bg-gray-100 text-gray-600'
-                  }`}>
+                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${o.process_status === 'success' ? 'bg-green-50 text-green-700' :
+                      o.process_status === 'canceled' || o.process_status === 'failed' ? 'bg-red-50 text-red-700' :
+                        o.process_status === 'processing' ? 'bg-blue-50 text-blue-700' :
+                          'bg-gray-100 text-gray-600'
+                    }`}>
                     {o.meta?.smscode_status || o.process_status}
                   </span>
                 </div>

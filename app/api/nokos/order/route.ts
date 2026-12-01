@@ -49,7 +49,9 @@ export async function POST(req: Request) {
       smscode_order_id: order.meta.smscode_order_id,
       phone_number: order.meta.phone_number,
       status: order.meta.smscode_status || 'ACTIVE',
+      otp_code: order.meta.otp_code || null,
       expires_at: order.meta.smscode_expires_at,
+      number_obtained_at: order.meta.smscode_number_obtained_at || null,
     });
   }
 
@@ -87,8 +89,9 @@ export async function POST(req: Request) {
           phone_number: smsOrder.phone_number,
           smscode_status: smsOrder.status,
           smscode_amount: smsOrder.amount,
+          smscode_max_price: max_price ? Number(max_price) : smsOrder.amount,
           smscode_product_id: smsOrder.product_id,
-          smscode_catalog_product_id: catalog_product_id || product_id,
+          smscode_catalog_product_id: catalog_product_id || smsOrder.catalog_product_id || product_id,
           smscode_expires_at: smsOrder.expires_at,
           smscode_number_obtained_at: new Date().toISOString(),
         },

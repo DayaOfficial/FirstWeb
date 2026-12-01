@@ -70,6 +70,20 @@ export async function GET(
     return NextResponse.json({ error: 'Order SMSCode belum tersedia' }, { status: 404 });
   }
 
+  // Sedang proses ganti nomor di server → jangan cek order lama yang sedang di-cancel
+  if (order.meta.smscode_changing) {
+    return NextResponse.json({
+      ok: true,
+      ...baseInfo,
+      smscode_order_id: order.meta.smscode_order_id,
+      status: 'CHANGING',
+      phone_number: order.meta.phone_number || null,
+      otp_code: null,
+      number_obtained_at: order.meta?.smscode_number_obtained_at || null,
+      change_count: order.meta?.change_count || 0,
+    });
+  }
+
   // Order sudah berstatus failed (misalnya ganti nomor gagal karena stok kosong)
   if (order.process_status === 'failed') {
     return NextResponse.json({

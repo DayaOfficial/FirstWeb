@@ -81,6 +81,9 @@ export async function POST(req: Request) {
   }
 
   if (event === 'order.expired' || event === 'order.canceled') {
+    if (meta.smscode_changing) {
+      return NextResponse.json({ ok: true, message: 'Order sedang ganti nomor, abaikan event lama' });
+    }
     meta.smscode_status = event === 'order.expired' ? 'EXPIRED' : 'CANCELED';
     if (!meta.otp_code) meta.needs_refund = true;
     await sb.from('orders').update({
