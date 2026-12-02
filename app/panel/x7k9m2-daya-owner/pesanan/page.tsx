@@ -1,9 +1,8 @@
 'use client';
 
-import { ShoppingCart, Search, Eye, Inbox, Loader2, RefreshCw } from 'lucide-react';
+import { ShoppingCart, Search, Inbox, Loader2, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { formatRupiah, cn } from '@/lib/utils';
 import { useState, useEffect } from 'react';
-import { createClient } from '@/lib/supabase/client';
 
 interface OrderRow {
   id: string;
@@ -14,24 +13,36 @@ interface OrderRow {
   buyer_name: string | null;
   payment_status: string;
   process_status: string;
+  provider_ref?: string | null;
   created_at: string;
 }
 
-const processColors: Record<string, string> = {
+const statusColors: Record<string, string> = {
   success: 'bg-green-50 text-green-700 border-green-200',
+  paid: 'bg-green-50 text-green-700 border-green-200',
   processing: 'bg-blue-50 text-blue-700 border-blue-200',
   waiting: 'bg-amber-50 text-amber-700 border-amber-200',
   pending: 'bg-amber-50 text-amber-700 border-amber-200',
   canceled: 'bg-red-50 text-red-700 border-red-200',
+  expired: 'bg-gray-100 text-gray-600 border-gray-300',
   failed: 'bg-red-50 text-red-700 border-red-200',
 };
 
-const processLabels: Record<string, string> = {
+const paymentLabels: Record<string, string> = {
+  paid: 'Lunas',
+  pending: 'Belum Bayar',
+  canceled: 'Dibatalkan',
+  expired: 'Kedaluwarsa',
+};
+
+const statusLabels: Record<string, string> = {
   success: 'Selesai',
+  paid: 'Lunas',
   processing: 'Diproses',
   waiting: 'Menunggu',
   pending: 'Pending',
   canceled: 'Dibatalkan',
+  expired: 'Kedaluwarsa',
   failed: 'Gagal',
 };
 
@@ -40,22 +51,47 @@ export default function OwnerPesananPage() {
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [retrying, setRetrying] = useState(false);
+  const [actionId, setActionId] = useState<string | null>(null);
   const [retryResult, setRetryResult] = useState<string | null>(null);
 
   const loadOrders = async () => {
-    const supabase = createClient();
-    const { data } = await supabase
-      .from('orders')
-      .select('id, order_code, product_name, module, amount, buyer_name, payment_status, process_status, created_at')
-      .order('created_at', { ascending: false })
-      .limit(100);
-    setOrders((data as OrderRow[]) || []);
+    try {
+      const res = await fetch('/api/owner/orders/confirm');
+      if (res.ok) {
+        const json = await res.json();
+        setOrders((json.orders as OrderRow[]) || []);
+      }
+    } catch { /* ignore */ }
     setLoading(false);
   };
 
   useEffect(() => { loadOrders(); }, []);
 
-  // Retry semua SMM yang stuck
+  const handleOrderAction = async (orderId: string, action: 'verify_npay' | 'manual_approve' | 'retry_fulfill') => {
+    if (action === 'manual_approve' && !confirm('ACC manual pembayaran order ini? Order akan langsung ditandai lunas dan diproses.')) {
+      return;
+    }
+    setActionId(`${orderId}:${action}`);
+    setRetryResult(null);
+    try {
+      const res = await fetch('/api/owner/orders/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId, action }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok !== false) {
+        setRetryResult(`✅ ${data.message || 'Berhasil diperbarui'}`);
+        await loadOrders();
+      } else {
+        setRetryResult(`❌ ${data.error || 'Gagal memproses'}`);
+      }
+    } catch {
+      setRetryResult('❌ Gagal: kesalahan jaringan');
+    }
+    setActionId(null);
+  };
+
   const handleRetrySMM = async () => {
     setRetrying(true);
     setRetryResult(null);
@@ -87,9 +123,9 @@ export default function OwnerPesananPage() {
 
   const totalOrders = orders.length;
   const successCount = orders.filter(o => o.process_status === 'success').length;
-  const processingCount = orders.filter(o => ['processing', 'waiting', 'pending'].includes(o.process_status)).length;
+  const processingCount = orders.filter(o => o.payment_status === 'paid' && ['processing', 'waiting', 'pending'].includes(o.process_status)).length;
   const stuckCount = orders.filter(o => o.module === 'sprintpedia' && o.payment_status === 'paid' && ['waiting', 'failed'].includes(o.process_status)).length;
-  const canceledCount = orders.filter(o => ['canceled', 'failed'].includes(o.process_status)).length;
+  const canceledCount = orders.filter(o => ['canceled', 'failed', 'expired'].includes(o.process_status) || ['canceled', 'expired'].includes(o.payment_status)).length;
 
   const formatDate = (iso: string) => {
     try {
@@ -105,7 +141,7 @@ export default function OwnerPesananPage() {
             <ShoppingCart size={28} className="text-primary" />
             Pesanan
           </h2>
-          <p className="text-sm text-on-surface-variant mt-1">Kelola dan pantau semua pesanan masuk.</p>
+          <p className="text-sm text-on-surface-variant mt-1">Kelola, cek NPay, dan ACC pesanan masuk.</p>
         </div>
         <div className="flex items-center gap-3">
           {stuckCount > 0 && (
@@ -119,14 +155,13 @@ export default function OwnerPesananPage() {
             </button>
           )}
           <div className="relative w-full sm:w-auto">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-          <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari pesanan..."
-            className="w-full sm:w-72 bg-surface-container-lowest border border-outline-variant rounded-full py-2 pl-10 pr-4 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
-        </div>
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+            <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari pesanan..."
+              className="w-full sm:w-72 bg-surface-container-lowest border border-outline-variant rounded-full py-2 pl-10 pr-4 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+          </div>
         </div>
       </div>
 
-      {/* Retry result banner */}
       {retryResult && (
         <div className="bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/20 text-sm font-medium whitespace-pre-wrap">
           {retryResult}
@@ -149,7 +184,7 @@ export default function OwnerPesananPage() {
         </div>
         <div className="bg-surface-container-lowest rounded-xl p-4 shadow-soft border border-outline-variant/20 text-center">
           <p className="text-2xl font-bold text-red-600 font-[family-name:var(--font-heading)]">{loading ? '—' : canceledCount}</p>
-          <p className="text-xs text-on-surface-variant mt-1">Dibatalkan</p>
+          <p className="text-xs text-on-surface-variant mt-1">Dibatalkan / Gagal</p>
         </div>
       </div>
 
@@ -166,42 +201,90 @@ export default function OwnerPesananPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[800px]">
+            <table className="w-full text-left border-collapse min-w-[920px]">
               <thead>
                 <tr className="bg-surface-container/50 border-b border-outline-variant">
-                  <th className="py-3 px-5 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Order ID</th>
-                  <th className="py-3 px-5 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Pelanggan</th>
-                  <th className="py-3 px-5 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Produk</th>
-                  <th className="py-3 px-5 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Total</th>
-                  <th className="py-3 px-5 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Status</th>
-                  <th className="py-3 px-5 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Tanggal</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Order ID</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Pelanggan</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Produk</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Total</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Bayar / Proses</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Tanggal</th>
+                  <th className="py-3 px-4 text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant/50">
-                {filtered.map(order => (
-                  <tr key={order.id} className="hover:bg-surface-container-low transition-colors">
-                    <td className="py-3 px-5 text-sm font-mono font-semibold text-on-surface">{order.order_code}</td>
-                    <td className="py-3 px-5">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-full gradient-primary text-white flex items-center justify-center text-[10px] font-bold">
-                          {(order.buyer_name || '?').charAt(0).toUpperCase()}
+                {filtered.map(order => {
+                  const isBusyNpay = actionId === `${order.id}:verify_npay`;
+                  const isBusyAcc = actionId === `${order.id}:manual_approve`;
+                  const isBusyRetry = actionId === `${order.id}:retry_fulfill`;
+
+                  return (
+                    <tr key={order.id} className="hover:bg-surface-container-low transition-colors">
+                      <td className="py-3 px-4 text-xs font-mono font-semibold text-on-surface">{order.order_code}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-full gradient-primary text-white flex items-center justify-center text-[10px] font-bold">
+                            {(order.buyer_name || '?').charAt(0).toUpperCase()}
+                          </div>
+                          <span className="text-sm text-on-surface">{order.buyer_name || 'Member'}</span>
                         </div>
-                        <span className="text-sm text-on-surface">{order.buyer_name || 'Guest'}</span>
-                      </div>
-                    </td>
-                    <td className="py-3 px-5">
-                      <span className="text-sm text-on-surface block">{order.product_name}</span>
-                      <span className="text-[10px] text-on-surface-variant">{order.module}</span>
-                    </td>
-                    <td className="py-3 px-5 text-sm font-semibold text-on-surface">{formatRupiah(Number(order.amount))}</td>
-                    <td className="py-3 px-5">
-                      <span className={cn('inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border', processColors[order.process_status] || '')}>
-                        {processLabels[order.process_status] || order.process_status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-5 text-xs text-on-surface-variant">{formatDate(order.created_at)}</td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="text-sm text-on-surface block">{order.product_name}</span>
+                        <span className="text-[10px] text-on-surface-variant">{order.module}</span>
+                      </td>
+                      <td className="py-3 px-4 text-sm font-semibold text-on-surface">{formatRupiah(Number(order.amount))}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap gap-1">
+                          <span className={cn('inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border', statusColors[order.payment_status] || '')}>
+                            {paymentLabels[order.payment_status] || order.payment_status}
+                          </span>
+                          <span className={cn('inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border', statusColors[order.process_status] || '')}>
+                            {statusLabels[order.process_status] || order.process_status}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-xs text-on-surface-variant whitespace-nowrap">{formatDate(order.created_at)}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          {order.payment_status !== 'paid' && (
+                            <>
+                              <button
+                                onClick={() => handleOrderAction(order.id, 'verify_npay')}
+                                disabled={!!actionId}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold hover:bg-blue-100 disabled:opacity-50 inline-flex items-center gap-1"
+                              >
+                                {isBusyNpay ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                                Cek NPay
+                              </button>
+                              <button
+                                onClick={() => handleOrderAction(order.id, 'manual_approve')}
+                                disabled={!!actionId}
+                                className="px-2.5 py-1 rounded-lg bg-green-600 text-white text-[11px] font-semibold hover:bg-green-700 disabled:opacity-50 inline-flex items-center gap-1"
+                              >
+                                {isBusyAcc ? <Loader2 size={11} className="animate-spin" /> : <CheckCircle2 size={11} />}
+                                ACC Bayar
+                              </button>
+                            </>
+                          )}
+                          {order.payment_status === 'paid' &&
+                            (order.module === 'sprintpedia' || order.module === 'digiflazz') &&
+                            ['waiting', 'failed'].includes(order.process_status) && (
+                              <button
+                                onClick={() => handleOrderAction(order.id, 'retry_fulfill')}
+                                disabled={!!actionId}
+                                className="px-2.5 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-semibold hover:bg-amber-600 disabled:opacity-50 inline-flex items-center gap-1"
+                              >
+                                {isBusyRetry ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                                Proses Ulang
+                              </button>
+                            )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

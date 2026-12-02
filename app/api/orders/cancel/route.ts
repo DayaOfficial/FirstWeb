@@ -1,18 +1,20 @@
 import { createServiceClient } from '@/lib/supabase/server';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
+import { verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
 import { NextResponse } from 'next/server';
 
 /**
  * POST /api/orders/cancel
- * Body: { orderId: string }
- * Cancel an order — atomically only if payment_status is still 'pending'.
+ * Body: { orderId: string, reason?: 'canceled' | 'expired' }
+ * Cancel/expire an order — atomically only if payment_status is still 'pending'.
+ * Jika reason = 'expired', cek dulu ke NPay agar pembayaran yang baru masuk tidak ikut hangus.
  */
 export async function POST(req: Request) {
   const auth = await requireUser();
   if (auth.response) return auth.response;
   const user = auth.user;
 
-  const { orderId } = await req.json();
+  const { orderId, reason } = await req.json();
   if (!orderId) {
     return NextResponse.json({ error: 'orderId wajib' }, { status: 400 });
   }
@@ -36,6 +38,7 @@ export async function POST(req: Request) {
   if (order.payment_status !== 'pending') {
     return NextResponse.json({
       error: `Tidak bisa membatalkan — status saat ini: ${order.payment_status}`,
+      payment_status: order.payment_status,
     }, { status: 400 });
   }
 
@@ -45,11 +48,22 @@ export async function POST(req: Request) {
     }, { status: 400 });
   }
 
+  if (reason === 'expired') {
+    try {
+      const check = await verifyAndConfirmNPayOrder(order.id);
+      if (check.paid) {
+        return NextResponse.json({ ok: false, paid: true, payment_status: 'paid' }, { status: 409 });
+      }
+    } catch { /* lanjut set expired */ }
+  }
+
+  const nextStatus = reason === 'expired' ? 'expired' : 'canceled';
+
   const { data: updated, error } = await sb
     .from('orders')
     .update({
-      payment_status: 'canceled',
-      process_status: 'canceled',
+      payment_status: nextStatus,
+      process_status: nextStatus,
       updated_at: new Date().toISOString(),
     })
     .eq('id', orderId)
@@ -67,5 +81,5 @@ export async function POST(req: Request) {
     }, { status: 409 });
   }
 
-  return NextResponse.json({ ok: true, message: 'Pesanan dibatalkan' });
+  return NextResponse.json({ ok: true, message: nextStatus === 'expired' ? 'Pesanan kedaluwarsa' : 'Pesanan dibatalkan' });
 }

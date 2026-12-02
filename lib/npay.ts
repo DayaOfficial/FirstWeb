@@ -170,24 +170,23 @@ export async function checkNPayPaid(
       };
     }
 
-    const d = json?.data || {};
-    const status = typeof d.status === 'string' ? d.status.toLowerCase() : null;
+    const rawData = json?.data ?? json ?? {};
+    const d = rawData.transaction || rawData.order || rawData;
+    const status = typeof d.status === 'string' ? d.status.trim().toLowerCase() : null;
     const returnedId = d.id ? String(d.id) : null;
-    if (returnedId && returnedId !== String(txnId)) {
-      return {
-        paid: false,
-        status: null,
-        paidAt: null,
-        txnId: returnedId,
-        sumberOrder: d.sumber_order || d.sumber || null,
-        amount: d.amount != null ? Number(d.amount) : null,
-        baseAmount: d.base_amount != null ? Number(d.base_amount) : null,
-        error: 'Transaction ID mismatch',
-      };
-    }
+    const PAID_STATUSES = new Set([
+      'paid', 'settled', 'settlement', 'completed', 'complete',
+      'success', 'succeeded', 'approved', 'confirmed', 'accepted', 'capture', 'lunas',
+    ]);
+    const isPaid = Boolean(
+      (status && PAID_STATUSES.has(status)) ||
+      d.paid === true ||
+      d.is_paid === true ||
+      json?.paid === true
+    );
 
     return {
-      paid: status === 'paid',
+      paid: isPaid,
       status,
       paidAt: d.paid_at || null,
       txnId: returnedId,
@@ -237,7 +236,7 @@ export function verifyNPaySignature(rawBody: string, signature: string, secret: 
     .createHmac('sha256', secret)
     .update(rawBody)
     .digest('hex');
-  const cleanSig = signature.trim().toLowerCase();
+  const cleanSig = signature.trim().toLowerCase().replace(/^sha256=/, '');
   const bufSig = Buffer.from(cleanSig, 'utf8');
   const bufExp = Buffer.from(expected.toLowerCase(), 'utf8');
   if (bufSig.length !== bufExp.length) return false;

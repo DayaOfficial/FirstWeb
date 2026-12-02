@@ -1,11 +1,16 @@
 import { createServiceClient } from '@/lib/supabase/server';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
+import { verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
 import { NextRequest, NextResponse } from 'next/server';
+
+export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/orders/resume?orderId=...
  *
  * Mengambil data order yang masih pending untuk melanjutkan pembayaran.
+ * Jika order sudah dibayar/ACC di NPay (termasuk yang sempat melewati expires_at),
+ * langsung konfirmasi dan kembalikan alreadyPaid: true.
  */
 export async function GET(req: NextRequest) {
   const auth = await requireUser();
@@ -32,8 +37,38 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
-  if (order.payment_status !== 'pending') {
-    return NextResponse.json({ error: 'Order sudah dibayar atau dibatalkan' }, { status: 400 });
+  if (order.payment_status === 'paid') {
+    return NextResponse.json({
+      alreadyPaid: true,
+      orderId: order.id,
+      orderCode: order.order_code,
+      module: order.module,
+      productName: order.product_name,
+      amount: Number(order.amount),
+    });
+  }
+
+  if (order.payment_status !== 'pending' && order.payment_status !== 'expired') {
+    return NextResponse.json({ error: 'Order sudah dibatalkan' }, { status: 400 });
+  }
+
+  // Cek ke NPay sebelum menolak order expired — agar pembayaran yang sudah ACC tidak tertolak
+  try {
+    const check = await verifyAndConfirmNPayOrder(order.id, { allowExpired: true });
+    if (check.paid) {
+      return NextResponse.json({
+        alreadyPaid: true,
+        orderId: order.id,
+        orderCode: order.order_code,
+        module: order.module,
+        productName: order.product_name,
+        amount: Number(order.amount),
+      });
+    }
+  } catch { /* lanjut cek expiry */ }
+
+  if (order.payment_status === 'expired') {
+    return NextResponse.json({ error: 'Order sudah kedaluwarsa' }, { status: 410 });
   }
 
   const expiresAt = order.expires_at

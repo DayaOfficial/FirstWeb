@@ -156,18 +156,25 @@ export default function PaymentStep({
 
   const displayAmount = totalPayment || fetchedTotal || amount;
 
-  // Auto-expire handler
+  // Auto-expire handler — cek dulu ke NPay sebelum menandai expired
   const handleAutoExpire = useCallback(async () => {
     if (!orderId || cancelingRef.current || terminalRef.current) return;
-    terminalRef.current = true;
     pollAbortRef.current?.abort();
     try {
-      await fetch('/api/orders/cancel', {
+      const res = await fetch('/api/orders/cancel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId }),
+        body: JSON.stringify({ orderId, reason: 'expired' }),
       });
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.paid === true || data?.payment_status === 'paid') {
+          setStatus('success');
+          return;
+        }
+      }
     } catch { /* ignore */ }
+    terminalRef.current = true;
     clearAllPendingStorage();
     setStatus('expired');
   }, [orderId]);
@@ -285,7 +292,7 @@ export default function PaymentStep({
     setVerifying(true);
     setVerifyMsg('');
     try {
-      const res = await fetch(`/api/orders/verify?orderId=${orderId}`);
+      const res = await fetch(`/api/orders/verify?orderId=${orderId}&manual=1`);
       if (cancelingRef.current || terminalRef.current) return;
       if (res.ok) {
         const data = await res.json();
@@ -296,7 +303,12 @@ export default function PaymentStep({
           setStatus('success');
           setVerifyMsg('');
         } else {
-          setVerifyMsg('Pembayaran belum terdeteksi. Pastikan sudah bayar, coba lagi beberapa detik lagi.');
+          const detail = data.error
+            ? ` (${data.error})`
+            : data.npayStatus
+            ? ` (Status NPay: ${data.npayStatus})`
+            : '';
+          setVerifyMsg(`Pembayaran belum terdeteksi${detail}. Jika baru saja dibayar, tunggu beberapa detik lalu coba lagi.`);
         }
       } else {
         setVerifyMsg('Gagal mengecek status. Coba lagi.');
@@ -305,7 +317,7 @@ export default function PaymentStep({
       setVerifyMsg('Terjadi kesalahan jaringan. Coba lagi.');
     }
     setVerifying(false);
-    setCooldown(10);
+    setCooldown(5);
   }, [orderId, verifying, cooldown]);
 
   // Cancel handler — kunci polling SEBELUM dialog/network agar tidak terjadi race dengan verify
@@ -409,13 +421,54 @@ export default function PaymentStep({
   }
 
   if (status === 'expired' || status === 'failed' || status === 'canceled') {
+    const handleRecheckExpired = async () => {
+      if (!orderId || verifying) return;
+      setVerifying(true);
+      setVerifyMsg('');
+      try {
+        const res = await fetch(`/api/orders/verify?orderId=${orderId}&manual=1`);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.paid === true && data.payment_status === 'paid') {
+          terminalRef.current = false;
+          setStatus('success');
+        } else {
+          setVerifyMsg(data.error || (data.npayStatus ? `Status NPay: ${data.npayStatus}` : 'Pembayaran belum terdeteksi di NPay.'));
+        }
+      } catch {
+        setVerifyMsg('Terjadi kesalahan jaringan. Coba lagi.');
+      }
+      setVerifying(false);
+    };
+
     return (
       <div className="max-w-md mx-auto text-center py-12 animate-fade-in">
         <XCircle size={64} className="mx-auto mb-4 text-error" />
         <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
           {status === 'expired' ? 'Waktu Habis' : status === 'canceled' ? 'Transaksi Dibatalkan' : 'Pembayaran Gagal'}
         </h2>
-        <p className="text-sm text-on-surface-variant mt-2">Silakan coba lagi atau hubungi kami jika butuh bantuan.</p>
+        <p className="text-sm text-on-surface-variant mt-2">
+          {status === 'expired'
+            ? 'Jika Anda sudah transfer atau pembayaran baru di-ACC, cek ulang status sebelum membuat pesanan baru.'
+            : 'Silakan coba lagi atau hubungi kami jika butuh bantuan.'}
+        </p>
+        {status === 'expired' && orderId && (
+          <div className="mt-5 space-y-2">
+            <button
+              type="button"
+              onClick={handleRecheckExpired}
+              disabled={verifying}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 transition-all disabled:opacity-50"
+            >
+              {verifying ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              {verifying ? 'Memeriksa NPay...' : 'Sudah Bayar / ACC? Cek Ulang'}
+            </button>
+            {verifyMsg && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {verifyMsg}
+              </p>
+            )}
+          </div>
+        )}
         <Link href="/" className="inline-flex mt-6 px-6 py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all">
           Kembali ke Beranda
         </Link>

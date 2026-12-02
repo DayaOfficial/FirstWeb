@@ -33,6 +33,17 @@ interface DashboardStats {
 
 const DAY_LABELS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
+const paymentLabels: Record<string, string> = {
+  paid: 'Lunas', pending: 'Belum Bayar', canceled: 'Batal', expired: 'Expired',
+};
+
+const paymentColors: Record<string, string> = {
+  paid: 'bg-tertiary/10 text-tertiary border-tertiary/20',
+  pending: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
+  canceled: 'bg-error/10 text-error border-error/20',
+  expired: 'bg-gray-100 text-gray-500 border-gray-300',
+};
+
 const processLabels: Record<string, string> = {
   success: 'Selesai', processing: 'Diproses', waiting: 'Menunggu',
   pending: 'Pending', canceled: 'Dibatalkan', failed: 'Gagal',
@@ -274,11 +285,16 @@ export default function OwnerDashboard() {
             <div className="block sm:hidden divide-y divide-outline-variant/50">
               {recentOrders.map((order) => (
                 <div key={order.id} className="p-4 space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-on-surface-variant font-mono">{order.order_code}</span>
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${processColors[order.process_status] || processColors.waiting}`}>
-                      {processLabels[order.process_status] || order.process_status}
-                    </span>
+                    <div className="flex items-center gap-1 flex-wrap justify-end">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${paymentColors[order.payment_status] || paymentColors.pending}`}>
+                        {paymentLabels[order.payment_status] || order.payment_status}
+                      </span>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${processColors[order.process_status] || processColors.waiting}`}>
+                        {processLabels[order.process_status] || order.process_status}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="w-6 h-6 rounded-full gradient-primary text-white flex items-center justify-center text-[10px] font-bold shrink-0">
@@ -322,9 +338,14 @@ export default function OwnerDashboard() {
                       </td>
                       <td className="py-3 px-5 text-sm font-semibold text-on-surface">{formatRupiah(Number(order.amount))}</td>
                       <td className="py-3 px-5">
-                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-semibold border ${processColors[order.process_status] || processColors.waiting}`}>
-                          {processLabels[order.process_status] || order.process_status}
-                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-semibold border ${paymentColors[order.payment_status] || paymentColors.pending}`}>
+                            {paymentLabels[order.payment_status] || order.payment_status}
+                          </span>
+                          <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-semibold border ${processColors[order.process_status] || processColors.waiting}`}>
+                            {processLabels[order.process_status] || order.process_status}
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   ))}

@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Loader2, AlertCircle, ChevronRight } from 'lucide-react';
+import { Loader2, AlertCircle, ChevronRight, CheckCircle2 } from 'lucide-react';
 import PaymentStep from '@/components/checkout/payment-step';
 
 export default function ResumePembayaranPage() {
@@ -14,7 +14,9 @@ export default function ResumePembayaranPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [nokosProvisioning, setNokosProvisioning] = useState(false);
+  const [alreadyPaidNonNokos, setAlreadyPaidNonNokos] = useState(false);
   const [orderData, setOrderData] = useState<{
+    alreadyPaid?: boolean;
     orderId: string;
     orderCode: string;
     module?: string;
@@ -35,7 +37,7 @@ export default function ResumePembayaranPage() {
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           if (res.status === 410) {
-            setError('Waktu pembayaran sudah habis. Silakan buat pesanan baru.');
+            setError('Waktu pembayaran sudah habis dan pembayaran belum terdeteksi. Silakan buat pesanan baru.');
           } else {
             setError(data.error || 'Gagal memuat data pembayaran.');
           }
@@ -44,12 +46,28 @@ export default function ResumePembayaranPage() {
         }
         const data = await res.json();
         setOrderData(data);
+
+        if (data.alreadyPaid) {
+          if (data.module === 'nokos') {
+            setNokosProvisioning(true);
+            try {
+              await fetch('/api/nokos/order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ dayamart_order_id: data.orderId }),
+              });
+            } catch { /* halaman nokos resume akan handle status */ }
+            router.push(`/nokos?resume=${data.orderId}`);
+            return;
+          }
+          setAlreadyPaidNonNokos(true);
+        }
       } catch {
         setError('Terjadi kesalahan jaringan.');
       }
       setLoading(false);
     })();
-  }, [orderId]);
+  }, [orderId, router]);
 
   const handleNokosSuccess = useCallback(async () => {
     if (!orderData || orderData.module !== 'nokos') return;
@@ -64,11 +82,33 @@ export default function ResumePembayaranPage() {
     router.push(`/nokos?resume=${orderData.orderId}`);
   }, [orderData, router]);
 
-  if (loading) {
+  if (loading || nokosProvisioning) {
     return (
       <div className="flex flex-col items-center justify-center py-20 animate-fade-in">
         <Loader2 size={32} className="animate-spin text-primary mb-4" />
-        <p className="text-sm text-on-surface-variant">Memuat data pembayaran...</p>
+        <p className="text-sm text-on-surface-variant">
+          {nokosProvisioning ? 'Pembayaran dikonfirmasi! Tunggu sebentar, nokos sedang dimuat...' : 'Memuat data pembayaran...'}
+        </p>
+      </div>
+    );
+  }
+
+  if (alreadyPaidNonNokos) {
+    return (
+      <div className="max-w-md mx-auto text-center py-16 animate-fade-in space-y-5">
+        <CheckCircle2 size={60} className="mx-auto text-accent-green" />
+        <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)]">
+          Pembayaran Sudah Dikonfirmasi!
+        </h2>
+        <p className="text-sm text-on-surface-variant">
+          Pesanan <span className="font-semibold text-on-surface">{orderData?.productName}</span> sudah dibayar dan sedang/telah diproses.
+        </p>
+        <Link
+          href="/profil"
+          className="inline-flex px-6 py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all"
+        >
+          Lihat Riwayat Transaksi
+        </Link>
       </div>
     );
   }
@@ -126,7 +166,7 @@ export default function ResumePembayaranPage() {
         expiresAt={orderData.expiresAt}
         onSuccess={orderData.module === 'nokos' ? handleNokosSuccess : undefined}
         successContent={
-          orderData.module === 'nokos' || nokosProvisioning ? (
+          orderData.module === 'nokos' ? (
             <div className="flex flex-col items-center justify-center py-12 text-center animate-fade-in">
               <Loader2 size={44} className="animate-spin text-primary mb-4" />
               <h2 className="text-xl font-bold text-on-surface font-[family-name:var(--font-heading)] mb-1">

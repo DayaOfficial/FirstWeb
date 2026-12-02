@@ -190,6 +190,47 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
     setSyncingIds(prev => { const n = new Set(prev); n.delete(orderId); return n; });
   };
 
+  const [checkingPayId, setCheckingPayId] = useState<string | null>(null);
+  const [payCheckMsg, setPayCheckMsg] = useState<Record<string, string>>({});
+
+  const handleCheckPayment = async (order: OrderRow) => {
+    if (checkingPayId) return;
+    setCheckingPayId(order.id);
+    setPayCheckMsg(prev => ({ ...prev, [order.id]: '' }));
+    try {
+      const res = await fetch(`/api/orders/verify?orderId=${order.id}&manual=1`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.paid) {
+        setOrders(prev =>
+          prev.map(o =>
+            o.id === order.id
+              ? {
+                  ...o,
+                  payment_status: 'paid',
+                  process_status:
+                    o.module === 'manual_app' || o.module === 'manual'
+                      ? 'success'
+                      : o.module === 'nokos'
+                      ? 'processing'
+                      : o.process_status,
+                }
+              : o
+          )
+        );
+        router.refresh();
+        if (order.module === 'nokos') {
+          router.push(`/nokos?resume=${order.id}`);
+        }
+      } else {
+        const info = data?.error || (data?.npayStatus ? `Status NPay: ${data.npayStatus}` : 'Pembayaran belum terdeteksi di NPay.');
+        setPayCheckMsg(prev => ({ ...prev, [order.id]: info }));
+      }
+    } catch {
+      setPayCheckMsg(prev => ({ ...prev, [order.id]: 'Gagal mengecek status NPay (jaringan).' }));
+    }
+    setCheckingPayId(null);
+  };
+
   // Password change modal state
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [pwCurrent, setPwCurrent] = useState('');
@@ -386,7 +427,9 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
             </div>
             <div className="p-4 text-center">
               <p className="text-[11px] text-on-surface-variant uppercase tracking-wider mb-1">Total Belanja</p>
-              <p className="text-sm font-bold text-primary">{formatRupiah(orders.reduce((sum, o) => sum + (o.amount || 0), 0))}</p>
+              <p className="text-sm font-bold text-primary">
+                {formatRupiah(orders.filter(o => o.payment_status === 'paid').reduce((sum, o) => sum + (o.amount || 0), 0))}
+              </p>
             </div>
           </div>
 
@@ -644,6 +687,25 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                         <Clock size={16} />
                         Lanjutkan Pembayaran
                       </Link>
+                    )}
+
+                    {(order.payment_status === 'pending' || order.payment_status === 'expired') && (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => handleCheckPayment(order)}
+                          disabled={checkingPayId === order.id}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 transition-all disabled:opacity-50"
+                        >
+                          {checkingPayId === order.id ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                          {checkingPayId === order.id ? 'Memeriksa NPay...' : 'Cek Ulang Status Pembayaran (Sudah Transfer / ACC)'}
+                        </button>
+                        {payCheckMsg[order.id] && (
+                          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                            {payCheckMsg[order.id]}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
