@@ -306,8 +306,8 @@ export default function PaymentStep({
           const detail = data.error
             ? ` (${data.error})`
             : data.npayStatus
-            ? ` (Status NPay: ${data.npayStatus})`
-            : '';
+              ? ` (Status NPay: ${data.npayStatus})`
+              : '';
           setVerifyMsg(`Pembayaran belum terdeteksi${detail}. Jika baru saja dibayar, tunggu beberapa detik lalu coba lagi.`);
         }
       } else {

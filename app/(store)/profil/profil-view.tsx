@@ -119,7 +119,7 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
       .then((s: { owner_wa?: string }) => {
         if (s.owner_wa) setOwnerWa(s.owner_wa);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Auto-sync SMM order statuses saat halaman dibuka
@@ -205,15 +205,15 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
           prev.map(o =>
             o.id === order.id
               ? {
-                  ...o,
-                  payment_status: 'paid',
-                  process_status:
-                    o.module === 'manual_app' || o.module === 'manual'
-                      ? 'success'
-                      : o.module === 'nokos'
+                ...o,
+                payment_status: 'paid',
+                process_status:
+                  o.module === 'manual_app' || o.module === 'manual'
+                    ? 'success'
+                    : o.module === 'nokos'
                       ? 'processing'
                       : o.process_status,
-                }
+              }
               : o
           )
         );
@@ -650,8 +650,8 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                               isNokosFailed && !isNokosCanceled
                                 ? 'failed'
                                 : smsUpper === 'EXPIRED' || order.process_status === 'expired'
-                                ? 'expired'
-                                : 'canceled'
+                                  ? 'expired'
+                                  : 'canceled'
                             }
                             ownerWa={ownerWa}
                             orderCode={order.order_code}
