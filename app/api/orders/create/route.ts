@@ -2,6 +2,7 @@ import { createServiceClient } from '@/lib/supabase/server';
 import { getSettings, getNPay } from '@/lib/server-config';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { getLiveSmmServices } from '@/lib/sprint-catalog';
+import { getProducts } from '@/lib/smscode';
 import { generateOrderCode } from '@/lib/utils';
 import { createNPayQris } from '@/lib/npay';
 import { NextResponse } from 'next/server';
@@ -31,6 +32,10 @@ export async function POST(req: Request) {
     buyer_name,
     buyer_phone,
     module_hint,
+    nokos_country_id,
+    nokos_platform_id,
+    nokos_operator_id,
+    nokos_catalog_product_id,
   } = body;
 
   const serviceSupabase = createServiceClient();
@@ -45,12 +50,56 @@ export async function POST(req: Request) {
   let serverAmount = 0;
   const meta: Record<string, any> = {};
 
-  // 1. NOKOS: sementara dinonaktifkan
+  // 1. NOKOS: harga wajib dihitung ulang dari katalog SMSCode + markup server
   if (module_hint === 'nokos') {
-    return NextResponse.json(
-      { error: 'Tidak dapat menemukan server Nokos — layanan Nokos sedang tidak dapat diakses.' },
-      { status: 503 },
-    );
+    const countryId = Number(nokos_country_id);
+    const platformId = Number(nokos_platform_id);
+    const catalogProductId = Number(nokos_catalog_product_id);
+    const operatorId =
+      nokos_operator_id !== undefined && nokos_operator_id !== null && nokos_operator_id !== ''
+        ? Number(nokos_operator_id)
+        : undefined;
+
+    if (!Number.isFinite(countryId) || !Number.isFinite(platformId) || !Number.isFinite(catalogProductId)) {
+      return NextResponse.json({ error: 'Parameter produk Nokos tidak lengkap' }, { status: 400 });
+    }
+
+    let rawProducts;
+    try {
+      rawProducts = await getProducts({
+        countryId,
+        platformId,
+        ...(operatorId !== undefined && Number.isFinite(operatorId) ? { operatorId } : {}),
+        limit: 100,
+      });
+    } catch (err: any) {
+      return NextResponse.json({ error: 'Gagal memuat harga Nokos: ' + (err?.message || 'Error') }, { status: 502 });
+    }
+
+    const matched = rawProducts.find(p => Number(p.catalog_product_id) === catalogProductId);
+    if (!matched) {
+      return NextResponse.json({ error: 'Produk Nokos tidak ditemukan atau tidak tersedia' }, { status: 404 });
+    }
+    if (matched.available <= 0) {
+      return NextResponse.json({ error: 'Stok nomor Nokos saat ini kosong' }, { status: 400 });
+    }
+
+    const settings = await getSettings(['nokos_markup_pct', 'nokos_markup_flat']);
+    const markupPct = Number(settings.nokos_markup_pct || '0');
+    const markupFlat = Number(settings.nokos_markup_flat || '0');
+    let calcPrice = Number(matched.price);
+    if (markupPct > 0) calcPrice = Math.ceil(calcPrice * (1 + markupPct / 100));
+    calcPrice += markupFlat;
+
+    module = 'nokos';
+    quantity = 1;
+    serverAmount = calcPrice;
+    meta.nokos_country_id = countryId;
+    meta.nokos_platform_id = platformId;
+    if (operatorId !== undefined) meta.nokos_operator_id = operatorId;
+    meta.smscode_catalog_product_id = matched.catalog_product_id;
+    meta.smscode_max_price = matched.price;
+    meta.nokos_server_locked = true;
   }
   // 2. PRODUK DATABASE (UUID product_id)
   else if (typeof product_id === 'string' && UUID_REGEX.test(product_id)) {

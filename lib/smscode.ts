@@ -10,8 +10,6 @@ import { getSettings } from './server-config';
 
 const BASE = 'https://api.smscode.gg/v1';
 
-const isNokosApiDisabled = (): boolean => true;
-
 async function getToken(): Promise<string> {
   const s = await getSettings(['smscode_token']);
   const token = s.smscode_token || process.env.SMSCODE_TOKEN || '';
@@ -23,14 +21,6 @@ async function api<T>(
   path: string,
   opts: { method?: string; body?: unknown; token?: string; idempotencyKey?: string } = {},
 ): Promise<T> {
-  if (isNokosApiDisabled()) {
-    throw new SmsCodeError(
-      'SERVER_NOT_FOUND',
-      'Tidak dapat menemukan server SMSCode. Layanan Nokos sementara dinonaktifkan.',
-      503,
-    );
-  }
-
   const token = opts.token ?? (await getToken());
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
