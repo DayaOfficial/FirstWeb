@@ -163,6 +163,20 @@ export async function getDigiflazzProxy() {
   return { proxyUrl, proxySecret, isDisabledInDb };
 }
 
+export async function getServerOutboundIp(timeoutMs = 2000): Promise<string | null> {
+  try {
+    const res = await fetch('https://api.ipify.org?format=json', {
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ip?: string };
+    return data?.ip ? String(data.ip).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Safe JSON fetch — prevents "Unexpected token '<'" errors.
  * If DIGIFLAZZ_PROXY_URL is set AND the target is api.digiflazz.com,
@@ -171,7 +185,7 @@ export async function getDigiflazzProxy() {
 export async function fetchJson(
   url: string,
   body: Record<string, unknown>,
-  opts?: { timeoutMs?: number; onMeta?: (meta: DigiflazzFetchMeta) => void },
+  opts?: { timeoutMs?: number; skipProxy?: boolean; onMeta?: (meta: DigiflazzFetchMeta) => void },
 ) {
   const timeoutMs = opts?.timeoutMs ?? 8000;
   const isDigiflazzTarget = url.startsWith('https://api.digiflazz.com/');
@@ -207,7 +221,7 @@ export async function fetchJson(
   }
 
   // Route through proxy if configured and target is Digiflazz
-  if (proxyUrl && isDigiflazzTarget) {
+  if (proxyUrl && isDigiflazzTarget && !opts?.skipProxy) {
     const proxyHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -246,7 +260,11 @@ export async function fetchJson(
     }
   }
 
-  // Direct call (non-Digiflazz or no proxy)
-  opts?.onMeta?.({ via: 'direct', proxyConfigured: false });
+  // Direct call (non-Digiflazz, no proxy, or skipped failing proxy)
+  opts?.onMeta?.({
+    via: 'direct',
+    proxyConfigured: Boolean(proxyUrl),
+    ...(proxyHost && opts?.skipProxy ? { proxyHost, proxyError: 'Proxy dilewati karena gagal sebelumnya' } : {}),
+  });
   return directFetch(timeoutMs);
 }

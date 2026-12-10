@@ -145,7 +145,8 @@ export default function OwnerApiPage() {
         const keyInfo = parsed.data.keyUsed ? `${parsed.data.keyUsed}` : '';
         const t = parsed.data.transport;
         const viaInfo = t ? (t.via === 'proxy' ? `via Proxy: ${t.proxyHost}` : 'via Direct') : '';
-        const metaStr = [keyInfo, viaInfo].filter(Boolean).join(', ');
+        const ipInfo = parsed.data.outboundIp ? `IP keluar: ${parsed.data.outboundIp}` : '';
+        const metaStr = [keyInfo, viaInfo, ipInfo].filter(Boolean).join(', ');
         setTestResult({
           provider: 'digiflazz',
           msg: `✅ Terhubung${metaStr ? ` (${metaStr})` : ''}! Saldo: Rp ${Number(parsed.data.balance).toLocaleString('id-ID')}`,

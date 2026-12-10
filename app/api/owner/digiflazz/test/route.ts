@@ -14,12 +14,13 @@ export async function POST() {
   if (auth.response) return auth.response;
 
   try {
-    const res = await fetchDigiflazzBalance();
+    const res = await fetchDigiflazzBalance({ includeOutboundIp: true });
 
     if (!res.configured) {
       return NextResponse.json({
         ok: false,
         error: res.error,
+        outboundIp: res.outboundIp,
       }, { status: 400 });
     }
 
@@ -31,6 +32,7 @@ export async function POST() {
         username: res.username,
         usernameSource: res.usernameSource,
         triedKeys: res.triedKeys,
+        outboundIp: res.outboundIp,
         transport: res.transport,
         hint: res.hint,
         raw: res.raw,
@@ -42,6 +44,7 @@ export async function POST() {
       balance: res.balance,
       username: res.username,
       keyUsed: res.keyLabel,
+      outboundIp: res.outboundIp,
       transport: res.transport,
       raw: res.raw,
     });

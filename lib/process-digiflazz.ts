@@ -131,6 +131,7 @@ export async function processDigiflazz(orderId: string): Promise<{
 
   let lastError = '';
   let lastRc = '';
+  let proxyFailedInCall = false;
 
   for (const currentKey of keysToTry) {
     const sign = crypto
@@ -148,7 +149,12 @@ export async function processDigiflazz(orderId: string): Promise<{
       };
       if (testing) payload.testing = true;
 
-      const json = await fetchJson(`${BASE}/transaction`, payload);
+      const json = await fetchJson(`${BASE}/transaction`, payload, {
+        skipProxy: proxyFailedInCall,
+        onMeta: (m) => {
+          if (m.proxyError) proxyFailedInCall = true;
+        },
+      });
 
       const d = json?.data;
       console.log('[processDigiflazz] Response:', JSON.stringify(d));

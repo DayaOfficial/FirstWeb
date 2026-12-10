@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getDigiflazz, fetchJson, type DigiflazzFetchMeta } from '@/lib/server-config';
+import { getDigiflazz, fetchJson, getServerOutboundIp, type DigiflazzFetchMeta } from '@/lib/server-config';
 
 const BASE = 'https://api.digiflazz.com/v1';
 
@@ -36,6 +36,7 @@ export interface DigiflazzBalanceCheckResult {
   rc?: string;
   error?: string;
   hint?: string;
+  outboundIp?: string | null;
   transport?: DigiflazzFetchMeta;
   raw?: unknown;
 }
@@ -44,7 +45,13 @@ export interface DigiflazzBalanceCheckResult {
  * Cek saldo Digiflazz dengan fallback otomatis across Production/Development key
  * serta validasi `rc` dan parsing `deposit` / `saldo` secara akurat.
  */
-export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResult> {
+export async function fetchDigiflazzBalance(
+  opts?: { includeOutboundIp?: boolean },
+): Promise<DigiflazzBalanceCheckResult> {
+  const outboundIpPromise = opts?.includeOutboundIp
+    ? getServerOutboundIp(2000)
+    : Promise.resolve(null);
+
   const cfg = await getDigiflazz();
   if (!cfg.username || cfg.readKeyEntries.length === 0) {
     return {
@@ -54,6 +61,7 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
       username: cfg.username,
       usernameSource: cfg.usernameSource,
       triedKeys: [],
+      outboundIp: await outboundIpPromise,
       error: 'Konfigurasi Digiflazz belum ada. Simpan Username & API Key di Koneksi & API.',
     };
   }
@@ -62,6 +70,8 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
   let lastRc = '';
   let lastRaw: unknown = null;
   let lastMeta: DigiflazzFetchMeta | undefined;
+  let proxyFailedInCall = false;
+  let firstProxyError: string | undefined;
   const triedKeys: string[] = [];
   const startedAt = Date.now();
   const MAX_TOTAL_MS = 6500;
@@ -87,8 +97,15 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
         },
         {
           timeoutMs: 4500,
+          skipProxy: proxyFailedInCall,
           onMeta: (m) => {
-            lastMeta = m;
+            if (!proxyFailedInCall) {
+              lastMeta = m;
+              if (m.proxyError) {
+                proxyFailedInCall = true;
+                firstProxyError = m.proxyError;
+              }
+            }
           },
         },
       );
@@ -120,6 +137,7 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
             keyLabel: entry.label,
             triedKeys,
             rc: rc || '00',
+            outboundIp: await outboundIpPromise,
             transport: lastMeta,
             raw: json,
           };
@@ -139,13 +157,22 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
     }
   }
 
-  const transportDesc = lastMeta
-    ? lastMeta.via === 'proxy'
-      ? `Proxy (${lastMeta.proxyHost}) tersambung ke Digiflazz.`
-      : lastMeta.proxyConfigured
-        ? `Direct fallback (Proxy ${lastMeta.proxyHost} gagal: ${lastMeta.proxyError}).`
-        : 'Direct tanpa proxy (DIGIFLAZZ_PROXY_URL belum diset).'
+  const outboundIp = await outboundIpPromise;
+  const effectiveMeta: DigiflazzFetchMeta | undefined = lastMeta
+    ? { ...lastMeta, ...(firstProxyError ? { proxyError: firstProxyError } : {}) }
+    : undefined;
+
+  const transportDesc = effectiveMeta
+    ? effectiveMeta.via === 'proxy'
+      ? `Proxy (${effectiveMeta.proxyHost}) tersambung ke Digiflazz.`
+      : effectiveMeta.proxyConfigured
+        ? `Direct fallback (Proxy ${effectiveMeta.proxyHost} gagal: ${effectiveMeta.proxyError}).`
+        : 'Direct tanpa proxy.'
     : 'Status proxy tidak diketahui.';
+
+  const ipNote = outboundIp
+    ? `IP keluar hosting ini: ${outboundIp}.`
+    : 'IP keluar hosting tidak terdeteksi.';
 
   const isSigErr = isDigiflazzKeyError(lastRc, lastError) && (lastRc === '41' || lastError.toLowerCase().includes('signature'));
   const isIpErr = lastRc === '45' || lastError.toLowerCase().includes('ip tidak');
@@ -153,15 +180,17 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
   let hint: string | undefined;
   if (isSigErr) {
     hint =
-      `Jalur: ${transportDesc}\n` +
+      `Jalur: ${transportDesc} ${ipNote}\n` +
       `Username dipakai: "${cfg.username}" (${cfg.usernameSource}). Key dicoba: ${triedKeys.join(', ')}.\n` +
-      `Pesan "Signature Anda salah" (rc: 41) berasal dari server Digiflazz — bukan dari proxy — artinya pasangan Username + Production/Dev Key ini tidak cocok di Dashboard Digiflazz → Atur Koneksi → API (mungkin key pernah di-generate ulang atau tertukar).`;
+      `Tips: 1) Jika proxy lama (${effectiveMeta?.proxyHost || 'VPS'}) sudah tidak dipakai, isi "off" di Proxy URL lalu Simpan. ` +
+      `2) Daftarkan IP keluar hosting di Whitelist IP Digiflazz (${outboundIp || 'cek panel hosting'}). ` +
+      `3) Salin ulang Username & Production Key terbaru dari Dashboard Digiflazz → Atur Koneksi → API karena Digiflazz menolak signature (rc: 41).`;
   } else if (isIpErr) {
     hint =
-      `Jalur: ${transportDesc}\n` +
-      `IP pengirim belum terdaftar di Whitelist IP Dashboard Digiflazz → Atur Koneksi → API.`;
-  } else if (lastMeta?.proxyError) {
-    hint = `Jalur: ${transportDesc}`;
+      `Jalur: ${transportDesc} ${ipNote}\n` +
+      `Daftarkan IP ${outboundIp || 'keluar server ini'} ke Whitelist IP Dashboard Digiflazz → Atur Koneksi → API.`;
+  } else if (effectiveMeta?.proxyError || outboundIp) {
+    hint = `Jalur: ${transportDesc} ${ipNote}`;
   }
 
   return {
@@ -174,7 +203,8 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
     rc: lastRc || undefined,
     error: lastError,
     hint,
-    transport: lastMeta,
+    outboundIp,
+    transport: effectiveMeta,
     raw: lastRaw,
   };
 }
@@ -189,6 +219,7 @@ export async function fetchPriceListRaw(cmd: 'prepaid' | 'pasca' = 'prepaid'): P
   }
 
   let lastResponse: Record<string, unknown> = {};
+  let proxyFailedInCall = false;
 
   for (const entry of cfg.readKeyEntries) {
     const sign = crypto
@@ -196,11 +227,20 @@ export async function fetchPriceListRaw(cmd: 'prepaid' | 'pasca' = 'prepaid'): P
       .update(cfg.username + entry.key + 'pricelist')
       .digest('hex');
 
-    const json = (await fetchJson(`${BASE}/price-list`, {
-      cmd,
-      username: cfg.username,
-      sign,
-    })) as Record<string, unknown>;
+    const json = (await fetchJson(
+      `${BASE}/price-list`,
+      {
+        cmd,
+        username: cfg.username,
+        sign,
+      },
+      {
+        skipProxy: proxyFailedInCall,
+        onMeta: (m) => {
+          if (m.proxyError) proxyFailedInCall = true;
+        },
+      },
+    )) as Record<string, unknown>;
 
     lastResponse = json;
     if (Array.isArray(json?.data)) {
