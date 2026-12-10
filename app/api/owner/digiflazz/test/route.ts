@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import crypto from 'crypto';
 import { requireOwner } from '@/lib/auth-guard';
-import { getDigiflazz, fetchJson } from '@/lib/server-config';
+import { fetchDigiflazzBalance } from '@/lib/providers/digiflazz';
 
 /**
  * POST /api/owner/digiflazz/test
@@ -11,46 +10,40 @@ export async function POST() {
   const auth = await requireOwner();
   if (auth.response) return auth.response;
 
-  const cfg = await getDigiflazz();
-
-  if (!cfg.username || !cfg.readKeys.length) {
-    return NextResponse.json({
-      ok: false,
-      error: 'Konfigurasi Digiflazz belum ada. Simpan username & API key di Koneksi & API.',
-    }, { status: 400 });
-  }
-
   try {
-    const sign = crypto
-      .createHash('md5')
-      .update(cfg.username + cfg.readKeys[0] + 'depo')
-      .digest('hex');
+    const res = await fetchDigiflazzBalance();
 
-    const json = await fetchJson('https://api.digiflazz.com/v1/cek-saldo', {
-      cmd: 'deposit',
-      username: cfg.username,
-      sign,
-    });
-
-    // Check if Digiflazz returned an error
-    if (json.data?.rc && json.data.rc !== '00') {
+    if (!res.configured) {
       return NextResponse.json({
         ok: false,
-        error: json.data.message || 'Digiflazz menolak permintaan',
-        raw: json,
+        error: res.error,
+      }, { status: 400 });
+    }
+
+    if (!res.ok) {
+      return NextResponse.json({
+        ok: false,
+        error: res.error || 'Digiflazz menolak permintaan',
+        rc: res.rc,
+        username: res.username,
+        usernameSource: res.usernameSource,
+        triedKeys: res.triedKeys,
+        hint: res.hint,
+        raw: res.raw,
       });
     }
 
     return NextResponse.json({
       ok: true,
-      balance: json.data?.deposit ?? json.data?.saldo ?? 0,
-      username: cfg.username,
-      raw: json,
+      balance: res.balance,
+      username: res.username,
+      keyUsed: res.keyLabel,
+      raw: res.raw,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json({
       ok: false,
-      error: err.message || 'Gagal menghubungi API Digiflazz',
+      error: err instanceof Error ? err.message : 'Gagal menghubungi API Digiflazz',
     }, { status: 500 });
   }
 }

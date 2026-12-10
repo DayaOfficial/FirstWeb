@@ -10,6 +10,7 @@ interface BalanceWarning {
   provider: string;
   balance: number;
   currency: string;
+  error?: string;
 }
 
 interface OrderRow {
@@ -74,8 +75,8 @@ export default function OwnerDashboard() {
         const res = await fetch('/api/owner/balance');
         if (res.ok) {
           const { balances } = await res.json();
-          const lowBalances = (balances || []).filter((b: { balance: number; provider: string }) => {
-            if (b.provider === 'digiflazz') return b.balance < 100000;
+          const lowBalances = (balances || []).filter((b: { balance: number; provider: string; error?: string }) => {
+            if (b.provider === 'digiflazz') return Boolean(b.error) || b.balance < 100000;
             if (b.provider === 'sprintpedia') return b.balance < 1; // SprintPedia: 0 = not connected
             return false;
           });
@@ -145,15 +146,19 @@ export default function OwnerDashboard() {
               <AlertTriangle size={20} className="text-error shrink-0" />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold text-error">
-                  Saldo {w.provider === 'digiflazz' ? 'Digiflazz' : 'SprintPedia'} menipis!
+                  {w.error
+                    ? `Gagal membaca saldo ${w.provider === 'digiflazz' ? 'Digiflazz' : 'SprintPedia'}`
+                    : `Saldo ${w.provider === 'digiflazz' ? 'Digiflazz' : 'SprintPedia'} menipis!`}
                 </p>
-                <p className="text-xs text-error/80">
-                  Sisa: {w.currency === 'IDR' ? formatRupiah(w.balance) : `$${w.balance}`} — segera lakukan deposit.
+                <p className="text-xs text-error/80 break-words">
+                  {w.error
+                    ? w.error
+                    : `Sisa: ${w.currency === 'IDR' ? formatRupiah(w.balance) : `$${w.balance}`} — segera lakukan deposit.`}
                 </p>
               </div>
-              <Link href="/panel/x7k9m2-daya-owner/saldo"
+              <Link href={w.error ? '/panel/x7k9m2-daya-owner/api' : '/panel/x7k9m2-daya-owner/saldo'}
                 className="shrink-0 px-3 py-1.5 rounded-full bg-error text-white text-xs font-semibold hover:bg-error/90 transition-colors">
-                <Wallet size={12} className="inline mr-1" /> Cek Saldo
+                <Wallet size={12} className="inline mr-1" /> {w.error ? 'Cek Koneksi' : 'Cek Saldo'}
               </Link>
             </div>
           ))}

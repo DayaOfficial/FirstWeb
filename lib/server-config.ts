@@ -33,24 +33,82 @@ export async function getSettings(keys: string[]): Promise<Record<string, string
   return m;
 }
 
+function cleanCredential(val?: string | null): string {
+  return (val || '').replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+}
+
+export interface DigiflazzKeyEntry {
+  key: string;
+  label: string;
+}
+
+function dedupeKeyEntries(entries: DigiflazzKeyEntry[]): DigiflazzKeyEntry[] {
+  const seen = new Set<string>();
+  const out: DigiflazzKeyEntry[] = [];
+  for (const e of entries) {
+    if (!e.key || seen.has(e.key)) continue;
+    seen.add(e.key);
+    out.push(e);
+  }
+  return out;
+}
+
 /**
  * Get Digiflazz credentials.
  * Source priority: Supabase settings → process.env
  */
 export async function getDigiflazz() {
   const m = await getSettings(['digiflazz_username', 'digiflazz_api_key', 'digiflazz_prod_key']);
-  const devKey = m.digiflazz_api_key || process.env.DIGIFLAZZ_API_KEY || '';
-  const prodKey = m.digiflazz_prod_key || process.env.DIGIFLAZZ_PROD_KEY || '';
+  const dbUser = cleanCredential(m.digiflazz_username);
+  const envUser = cleanCredential(process.env.DIGIFLAZZ_USERNAME);
+  const dbDev = cleanCredential(m.digiflazz_api_key);
+  const envDev = cleanCredential(process.env.DIGIFLAZZ_API_KEY);
+  const dbProd = cleanCredential(m.digiflazz_prod_key);
+  const envProd = cleanCredential(process.env.DIGIFLAZZ_PROD_KEY);
+
+  const username = dbUser || envUser;
+  const apiKey = dbDev || envDev;
+  const prodKey = dbProd || envProd;
+  const testing = process.env.DIGIFLAZZ_TESTING === 'true';
+
+  const readKeyEntries = dedupeKeyEntries([
+    { key: dbProd, label: 'Production Key (DB)' },
+    { key: dbDev, label: 'Development Key (DB)' },
+    { key: envProd, label: 'Production Key (ENV)' },
+    { key: envDev, label: 'Development Key (ENV)' },
+  ]);
+
+  const txKeyEntries = dedupeKeyEntries(
+    testing
+      ? [
+          { key: dbDev, label: 'Development Key (DB)' },
+          { key: envDev, label: 'Development Key (ENV)' },
+          { key: dbProd, label: 'Production Key (DB)' },
+          { key: envProd, label: 'Production Key (ENV)' },
+        ]
+      : [
+          { key: dbProd, label: 'Production Key (DB)' },
+          { key: dbDev, label: 'Development Key (DB)' },
+          { key: envProd, label: 'Production Key (ENV)' },
+          { key: envDev, label: 'Development Key (ENV)' },
+        ]
+  );
+
   return {
-    username: m.digiflazz_username || process.env.DIGIFLAZZ_USERNAME || '',
-    /** Dev key — digunakan untuk TRANSAKSI */
-    apiKey: devKey,
-    /** Prod key — digunakan untuk cek saldo & price list */
-    prodKey: prodKey,
-    /** Key untuk transaksi (dev key utama, prod key fallback) */
-    transactionKeys: [devKey, prodKey].filter(Boolean),
+    username,
+    usernameSource: dbUser ? 'database' : envUser ? 'env' : 'none',
+    /** Dev key — digunakan untuk mode testing / cadangan */
+    apiKey,
+    /** Prod key — digunakan untuk cek saldo, price list, dan transaksi live */
+    prodKey,
+    /** Daftar unik key berlabel untuk read operations */
+    readKeyEntries,
+    /** Daftar unik key berlabel untuk transaksi */
+    txKeyEntries,
+    /** Key untuk transaksi */
+    transactionKeys: txKeyEntries.map(e => e.key),
     /** Key untuk read operations (prod key utama, dev key fallback) */
-    readKeys: [prodKey, devKey].filter(Boolean),
+    readKeys: readKeyEntries.map(e => e.key),
   };
 }
 
@@ -62,8 +120,8 @@ export async function getDigiflazz() {
 export async function getSprint() {
   const m = await getSettings(['sprintpedia_api_key', 'sprintpedia_secret_key']);
   return {
-    apiKey: m.sprintpedia_api_key || process.env.SPRINTPEDIA_API_KEY || '',
-    secretKey: m.sprintpedia_secret_key || process.env.SPRINTPEDIA_SECRET_KEY || '',
+    apiKey: cleanCredential(m.sprintpedia_api_key) || cleanCredential(process.env.SPRINTPEDIA_API_KEY),
+    secretKey: cleanCredential(m.sprintpedia_secret_key) || cleanCredential(process.env.SPRINTPEDIA_SECRET_KEY),
   };
 }
 
@@ -74,8 +132,8 @@ export async function getSprint() {
 export async function getKiPay() {
   const m = await getSettings(['kipay_api_key', 'kipay_webhook_secret']);
   return {
-    apiKey: m.kipay_api_key || process.env.KIPAY_API_KEY || '',
-    webhookSecret: m.kipay_webhook_secret || process.env.KIPAY_WEBHOOK_SECRET || '',
+    apiKey: cleanCredential(m.kipay_api_key) || cleanCredential(process.env.KIPAY_API_KEY),
+    webhookSecret: cleanCredential(m.kipay_webhook_secret) || cleanCredential(process.env.KIPAY_WEBHOOK_SECRET),
   };
 }
 

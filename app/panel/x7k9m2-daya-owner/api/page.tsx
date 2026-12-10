@@ -35,9 +35,9 @@ const PROVIDERS: ProviderDef[] = [
       kodeProduk: 'digiflazz_kode_produk',
     },
     fields: [
-      { key: 'username', label: 'Username', type: 'text', placeholder: 'Masukkan username Digiflazz' },
-      { key: 'apiKey', label: 'API Key (Development)', type: 'password', placeholder: 'dev-xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Untuk mode testing / cadangan jika key production tidak diisi' },
-      { key: 'prodKey', label: 'API Key (Production)', type: 'password', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Kunci utama untuk transaksi live & cek saldo / sync produk' },
+      { key: 'username', label: 'Username API', type: 'text', placeholder: 'Masukkan username API Digiflazz', helper: 'Username API dari Dashboard Digiflazz → Atur Koneksi → API (bukan email / nama toko)' },
+      { key: 'apiKey', label: 'API Key (Development)', type: 'password', placeholder: 'dev-xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Opsional: untuk mode testing / cadangan' },
+      { key: 'prodKey', label: 'API Key (Production)', type: 'password', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Kunci utama Digiflazz untuk cek saldo, sync produk & transaksi live' },
       { key: 'nomorTujuan', label: 'Nomor Tujuan (Testing)', type: 'text', placeholder: '08xxxxxxxxxx', helper: 'Nomor HP untuk testing transaksi' },
       { key: 'kodeProduk', label: 'Kode Produk (Testing)', type: 'text', placeholder: 'xld10', helper: 'Kode SKU produk untuk testing' },
     ],
@@ -107,7 +107,7 @@ export default function OwnerApiPage() {
   const [testResult, setTestResult] = useState<{ provider: string; msg: string; ok: boolean } | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>({
-    digiflazz: { username: '', apiKey: '', nomorTujuan: '', kodeProduk: '' },
+    digiflazz: { username: '', apiKey: '', prodKey: '', nomorTujuan: '', kodeProduk: '' },
     sprintpedia: { apiKey: '', secretKey: '' },
     kipay: { apiKey: '', webhookSecret: '' },
     smscode: { token: '', webhookSecret: '', markupPct: '', markupFlat: '' },
@@ -121,9 +121,11 @@ export default function OwnerApiPage() {
       const res = await fetch('/api/owner/digiflazz/test', { method: 'POST' });
       const data = await res.json();
       if (data.ok) {
-        setTestResult({ provider: 'digiflazz', msg: `✅ Terhubung! Saldo: Rp ${Number(data.balance).toLocaleString('id-ID')}`, ok: true });
+        const keyInfo = data.keyUsed ? ` (${data.keyUsed})` : '';
+        setTestResult({ provider: 'digiflazz', msg: `✅ Terhubung${keyInfo}! Saldo: Rp ${Number(data.balance).toLocaleString('id-ID')}`, ok: true });
       } else {
-        setTestResult({ provider: 'digiflazz', msg: `❌ ${data.error}`, ok: false });
+        const extra = data.hint ? `\n${data.hint}` : '';
+        setTestResult({ provider: 'digiflazz', msg: `❌ ${data.error}${extra}`, ok: false });
       }
     } catch {
       setTestResult({ provider: 'digiflazz', msg: '❌ Kesalahan jaringan', ok: false });
@@ -287,8 +289,9 @@ export default function OwnerApiPage() {
   const isConnected = (providerId: string) => {
     const c = configs[providerId];
     if (!c) return false;
-    if (providerId === 'smscode') return !!(c.token && c.token.length > 0);
-    return !!(c.apiKey && c.apiKey.length > 0);
+    if (providerId === 'smscode') return !!(c.token && c.token.trim().length > 0);
+    if (providerId === 'digiflazz') return !!((c.apiKey?.trim()) || (c.prodKey?.trim()));
+    return !!(c.apiKey && c.apiKey.trim().length > 0);
   };
 
   const updateField = (providerId: string, fieldKey: string, value: string) => {
@@ -304,9 +307,12 @@ export default function OwnerApiPage() {
     try {
       const provider = PROVIDERS.find(p => p.id === providerId)!;
       const settingsToSave: Record<string, string> = {};
+      const trimmedConfig: ProviderConfig = { ...configs[providerId] };
 
       Object.entries(provider.settingsMap).forEach(([fieldKey, settingsKey]) => {
-        settingsToSave[settingsKey] = configs[providerId][fieldKey] || '';
+        const cleanVal = (configs[providerId][fieldKey] || '').trim();
+        settingsToSave[settingsKey] = cleanVal;
+        trimmedConfig[fieldKey] = cleanVal;
       });
 
       const res = await fetch('/api/owner/settings', {
@@ -316,6 +322,7 @@ export default function OwnerApiPage() {
       });
 
       if (res.ok) {
+        setConfigs(prev => ({ ...prev, [providerId]: trimmedConfig }));
         setSaved(providerId);
         setEditing(null);
         setTimeout(() => setSaved(null), 2000);
@@ -465,7 +472,7 @@ export default function OwnerApiPage() {
                       )}
                     </div>
                     {testResult && testResult.provider === p.id && (
-                      <div className={`mt-3 p-3 rounded-xl text-xs font-medium animate-fade-in ${testResult.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+                      <div className={`mt-3 p-3 rounded-xl text-xs font-medium whitespace-pre-line animate-fade-in ${testResult.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
                         {testResult.msg}
                       </div>
                     )}

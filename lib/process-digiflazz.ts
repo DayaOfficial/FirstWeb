@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
+import { isDigiflazzKeyError } from '@/lib/providers/digiflazz';
 
 const BASE = 'https://api.digiflazz.com/v1';
 
@@ -116,12 +117,9 @@ export async function processDigiflazz(orderId: string): Promise<{
     ? `${baseCode}-R${nextRetryCount}`
     : (order.provider_ref || baseCode);
 
-  // 6. Urutan key: transaksi real pakai Production Key dulu (fallback Dev Key), mode testing pakai Dev Key dulu
+  // 6. Urutan key: sesuai mode live/testing dari server-config (deduplikasi DB + ENV)
   const testing = process.env.DIGIFLAZZ_TESTING === 'true';
-  const orderedRaw = testing
-    ? [cfg.apiKey, cfg.prodKey]
-    : [cfg.prodKey, cfg.apiKey];
-  const keysToTry = Array.from(new Set(orderedRaw.filter(Boolean)));
+  const keysToTry = cfg.transactionKeys;
 
   console.log('[processDigiflazz] Mengirim ke Digiflazz:', {
     buyer_sku_code: buyerSkuCode,
@@ -162,16 +160,9 @@ export async function processDigiflazz(orderId: string): Promise<{
 
       const rcStr = String(d.rc || '');
       const msgStr = String(d.message || '');
-      const msgLower = msgStr.toLowerCase();
 
       // Fallback ke key lain jika error auth/signature/IP/development key mismatch
-      const isKeyOrIpError =
-        rcStr === '41' ||
-        rcStr === '44' ||
-        rcStr === '45' ||
-        msgLower.includes('signature') ||
-        msgLower.includes('development') ||
-        msgLower.includes('ip tidak');
+      const isKeyOrIpError = isDigiflazzKeyError(rcStr, msgStr);
 
       if (isKeyOrIpError && keysToTry.length > 1) {
         lastError = msgStr || `Digiflazz rc:${rcStr}`;

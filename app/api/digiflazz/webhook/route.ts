@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, getSettings, fetchJson } from '@/lib/server-config';
+import { isDigiflazzKeyError } from '@/lib/providers/digiflazz';
 import { timingSafeStringEqual } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
@@ -45,14 +46,23 @@ export async function POST(req: Request) {
 
   const sb = createServiceClient();
 
-  // Cari order berdasarkan order_code (= ref_id)
-  const { data: order, error: findErr } = await sb
+  // Cari order berdasarkan order_code atau provider_ref (= ref_id, termasuk retry -R1)
+  let { data: order } = await sb
     .from('orders')
     .select('id, order_code, module, payment_status, process_status, meta')
     .eq('order_code', d.ref_id)
-    .single();
+    .maybeSingle();
 
-  if (findErr || !order) {
+  if (!order) {
+    const byRef = await sb
+      .from('orders')
+      .select('id, order_code, module, payment_status, process_status, meta')
+      .eq('provider_ref', d.ref_id)
+      .maybeSingle();
+    order = byRef.data;
+  }
+
+  if (!order) {
     console.error('[digiflazz-webhook] Order tidak ditemukan:', d.ref_id);
     return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   }
@@ -73,23 +83,32 @@ export async function POST(req: Request) {
     }
 
     try {
-      const sign = crypto
-        .createHash('md5')
-        .update(cfg.username + cfg.transactionKeys[0] + order.order_code)
-        .digest('hex');
+      let verifiedData: any = null;
+      for (const txKey of cfg.transactionKeys) {
+        const sign = crypto
+          .createHash('md5')
+          .update(cfg.username + txKey + d.ref_id)
+          .digest('hex');
 
-      const verified = await fetchJson('https://api.digiflazz.com/v1/transaction', {
-        username: cfg.username,
-        buyer_sku_code: buyerSkuCode,
-        customer_no: customerNo,
-        ref_id: order.order_code,
-        sign,
-      });
+        const verified = await fetchJson('https://api.digiflazz.com/v1/transaction', {
+          username: cfg.username,
+          buyer_sku_code: buyerSkuCode,
+          customer_no: customerNo,
+          ref_id: d.ref_id,
+          sign,
+        });
 
-      if (!verified?.data?.ref_id) {
+        verifiedData = verified?.data || null;
+        if (isDigiflazzKeyError(verifiedData?.rc, verifiedData?.message)) {
+          continue;
+        }
+        break;
+      }
+
+      if (!verifiedData?.ref_id) {
         return NextResponse.json({ error: 'Verifikasi status ke Digiflazz gagal' }, { status: 502 });
       }
-      d = verified.data;
+      d = verifiedData;
     } catch (err: any) {
       console.error('[digiflazz-webhook] Verify error:', err?.message || err);
       return NextResponse.json({ error: 'Gagal verifikasi ke Digiflazz' }, { status: 502 });

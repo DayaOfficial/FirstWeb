@@ -1,5 +1,5 @@
-import crypto from 'crypto';
-import { getDigiflazz, getSprint, fetchJson } from '@/lib/server-config';
+import { getSprint } from '@/lib/server-config';
+import { fetchDigiflazzBalance } from '@/lib/providers/digiflazz';
 import { sprintBalance } from '@/lib/sprintpedia';
 
 /**
@@ -7,42 +7,24 @@ import { sprintBalance } from '@/lib/sprintpedia';
  * Reads credentials from Supabase settings (fallback: process.env)
  */
 export async function getDigiflazzBalance() {
-  const cfg = await getDigiflazz();
+  const res = await fetchDigiflazzBalance();
 
-  if (!cfg.username || !cfg.readKeys.length) {
+  if (!res.ok) {
     return {
       provider: 'digiflazz' as const,
       balance: 0,
       currency: 'IDR',
-      error: 'Konfigurasi Digiflazz belum ada. Simpan di halaman Koneksi & API.',
+      error: res.hint ? `${res.error} — ${res.hint}` : (res.error || 'Gagal cek saldo Digiflazz'),
+      raw: res.raw,
     };
   }
 
-  const sign = crypto
-    .createHash('md5')
-    .update(cfg.username + cfg.readKeys[0] + 'depo')
-    .digest('hex');
-
-  try {
-    const json = await fetchJson('https://api.digiflazz.com/v1/cek-saldo', {
-      cmd: 'deposit',
-      username: cfg.username,
-      sign,
-    });
-    return {
-      provider: 'digiflazz' as const,
-      balance: Number(json.data?.deposit ?? json.data?.saldo ?? 0),
-      currency: 'IDR',
-      raw: json,
-    };
-  } catch (err: any) {
-    return {
-      provider: 'digiflazz' as const,
-      balance: 0,
-      currency: 'IDR',
-      error: err.message || 'Gagal menghubungi API Digiflazz',
-    };
-  }
+  return {
+    provider: 'digiflazz' as const,
+    balance: res.balance,
+    currency: 'IDR',
+    raw: res.raw,
+  };
 }
 
 /**

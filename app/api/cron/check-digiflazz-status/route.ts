@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
+import { isDigiflazzKeyError } from '@/lib/providers/digiflazz';
 import { isCronAuthorized } from '@/lib/auth-guard';
 
 export const maxDuration = 30;
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
 
   const { data: orders } = await sb
     .from('orders')
-    .select('id, order_code, product_id, meta, process_status')
+    .select('id, order_code, provider_ref, product_id, meta, process_status')
     .eq('module', 'digiflazz')
     .eq('process_status', 'processing')
     .eq('payment_status', 'paid')
@@ -42,31 +43,37 @@ export async function GET(req: Request) {
     const meta = (order.meta || {}) as Record<string, any>;
     const buyerSkuCode = meta.buyer_sku_code || '';
     const customerNo = meta.customer_no || '';
-    const refId = order.order_code;
+    const refId = order.provider_ref || order.order_code;
 
     if (!buyerSkuCode || !refId) continue;
 
     try {
-      // Kirim ulang transaksi dengan ref_id yang sama
-      // Digiflazz akan return status terbaru tanpa double-charge
-      const sign = crypto
-        .createHash('md5')
-        .update(cfg.username + cfg.transactionKeys[0] + refId)
-        .digest('hex');
+      // Kirim ulang transaksi dengan ref_id yang sama (fallback across keys bila rc 41/44/45)
+      let d: any = null;
+      for (const txKey of cfg.transactionKeys) {
+        const sign = crypto
+          .createHash('md5')
+          .update(cfg.username + txKey + refId)
+          .digest('hex');
 
-      const json = await fetchJson('https://api.digiflazz.com/v1/transaction', {
-        username: cfg.username,
-        buyer_sku_code: buyerSkuCode,
-        customer_no: customerNo,
-        ref_id: refId,
-        sign,
-      });
+        const json = await fetchJson('https://api.digiflazz.com/v1/transaction', {
+          username: cfg.username,
+          buyer_sku_code: buyerSkuCode,
+          customer_no: customerNo,
+          ref_id: refId,
+          sign,
+        });
 
-      const d = json.data;
+        d = json.data;
+        if (isDigiflazzKeyError(d?.rc, d?.message)) {
+          continue;
+        }
+        break;
+      }
 
       // Skip jika error infrastruktur (signature/IP) — BUKAN kegagalan transaksi
-      if (d?.rc === '41' || d?.rc === '45') {
-        console.log(`[check-digi] Order ${refId}: skip (rc:${d.rc} - bukan error transaksi)`);
+      if (!d || isDigiflazzKeyError(d?.rc, d?.message)) {
+        console.log(`[check-digi] Order ${refId}: skip (rc:${d?.rc || '?'} - bukan error transaksi)`);
         stillPending++;
         continue;
       }
