@@ -31,6 +31,8 @@ const PROVIDERS: ProviderDef[] = [
       username: 'digiflazz_username',
       apiKey: 'digiflazz_api_key',
       prodKey: 'digiflazz_prod_key',
+      proxyUrl: 'digiflazz_proxy_url',
+      proxySecret: 'digiflazz_proxy_secret',
       nomorTujuan: 'digiflazz_nomor_tujuan',
       kodeProduk: 'digiflazz_kode_produk',
     },
@@ -38,6 +40,8 @@ const PROVIDERS: ProviderDef[] = [
       { key: 'username', label: 'Username API', type: 'text', placeholder: 'Masukkan username API Digiflazz', helper: 'Username API dari Dashboard Digiflazz → Atur Koneksi → API (bukan email / nama toko)' },
       { key: 'apiKey', label: 'API Key (Development)', type: 'password', placeholder: 'dev-xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Opsional: untuk mode testing / cadangan' },
       { key: 'prodKey', label: 'API Key (Production)', type: 'password', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Kunci utama Digiflazz untuk cek saldo, sync produk & transaksi live' },
+      { key: 'proxyUrl', label: 'Proxy URL (Opsional)', type: 'text', placeholder: 'http://ip-hosting:45530', helper: 'Kosongkan untuk pakai ENV server, atau isi "off" jika ingin bypass proxy' },
+      { key: 'proxySecret', label: 'Proxy Secret (Opsional)', type: 'password', placeholder: 'Bearer secret proxy', helper: 'Kosongkan untuk pakai ENV DIGIFLAZZ_PROXY_SECRET' },
       { key: 'nomorTujuan', label: 'Nomor Tujuan (Testing)', type: 'text', placeholder: '08xxxxxxxxxx', helper: 'Nomor HP untuk testing transaksi' },
       { key: 'kodeProduk', label: 'Kode Produk (Testing)', type: 'text', placeholder: 'xld10', helper: 'Kode SKU produk untuk testing' },
     ],
@@ -107,7 +111,7 @@ export default function OwnerApiPage() {
   const [testResult, setTestResult] = useState<{ provider: string; msg: string; ok: boolean } | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>({
-    digiflazz: { username: '', apiKey: '', prodKey: '', nomorTujuan: '', kodeProduk: '' },
+    digiflazz: { username: '', apiKey: '', prodKey: '', proxyUrl: '', proxySecret: '', nomorTujuan: '', kodeProduk: '' },
     sprintpedia: { apiKey: '', secretKey: '' },
     kipay: { apiKey: '', webhookSecret: '' },
     smscode: { token: '', webhookSecret: '', markupPct: '', markupFlat: '' },
@@ -138,8 +142,15 @@ export default function OwnerApiPage() {
       if (!parsed.ok) {
         setTestResult({ provider: 'digiflazz', msg: `❌ ${parsed.errMsg}`, ok: false });
       } else if (parsed.data.ok) {
-        const keyInfo = parsed.data.keyUsed ? ` (${parsed.data.keyUsed})` : '';
-        setTestResult({ provider: 'digiflazz', msg: `✅ Terhubung${keyInfo}! Saldo: Rp ${Number(parsed.data.balance).toLocaleString('id-ID')}`, ok: true });
+        const keyInfo = parsed.data.keyUsed ? `${parsed.data.keyUsed}` : '';
+        const t = parsed.data.transport;
+        const viaInfo = t ? (t.via === 'proxy' ? `via Proxy: ${t.proxyHost}` : 'via Direct') : '';
+        const metaStr = [keyInfo, viaInfo].filter(Boolean).join(', ');
+        setTestResult({
+          provider: 'digiflazz',
+          msg: `✅ Terhubung${metaStr ? ` (${metaStr})` : ''}! Saldo: Rp ${Number(parsed.data.balance).toLocaleString('id-ID')}`,
+          ok: true,
+        });
       } else {
         const extra = parsed.data.hint ? `\n${parsed.data.hint}` : '';
         setTestResult({ provider: 'digiflazz', msg: `❌ ${parsed.data.error || `HTTP ${res.status}`}${extra}`, ok: false });

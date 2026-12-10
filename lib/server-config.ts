@@ -137,6 +137,32 @@ export async function getKiPay() {
   };
 }
 
+export interface DigiflazzFetchMeta {
+  via: 'proxy' | 'direct';
+  proxyConfigured: boolean;
+  proxyHost?: string;
+  proxyError?: string;
+}
+
+function normalizeProxyUrl(raw?: string | null): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^(off|none|false|disabled)$/i.test(trimmed)) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `http://${trimmed}`;
+}
+
+export async function getDigiflazzProxy() {
+  const m = await getSettings(['digiflazz_proxy_url', 'digiflazz_proxy_secret']);
+  const dbRaw = (m.digiflazz_proxy_url || '').trim();
+  const isDisabledInDb = /^(off|none|false|disabled)$/i.test(dbRaw);
+  const proxyUrl = isDisabledInDb
+    ? ''
+    : normalizeProxyUrl(dbRaw || process.env.DIGIFLAZZ_PROXY_URL);
+  const proxySecret = (m.digiflazz_proxy_secret || process.env.DIGIFLAZZ_PROXY_SECRET || '').trim();
+  return { proxyUrl, proxySecret, isDisabledInDb };
+}
+
 /**
  * Safe JSON fetch — prevents "Unexpected token '<'" errors.
  * If DIGIFLAZZ_PROXY_URL is set AND the target is api.digiflazz.com,
@@ -145,12 +171,22 @@ export async function getKiPay() {
 export async function fetchJson(
   url: string,
   body: Record<string, unknown>,
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; onMeta?: (meta: DigiflazzFetchMeta) => void },
 ) {
   const timeoutMs = opts?.timeoutMs ?? 8000;
-  const rawProxyUrl = process.env.DIGIFLAZZ_PROXY_URL;
-  const proxyUrl = rawProxyUrl ? rawProxyUrl.trim().replace(/\/+$/, '') : '';
-  const proxySecret = process.env.DIGIFLAZZ_PROXY_SECRET || '';
+  const isDigiflazzTarget = url.startsWith('https://api.digiflazz.com/');
+  const { proxyUrl, proxySecret } = isDigiflazzTarget
+    ? await getDigiflazzProxy()
+    : { proxyUrl: '', proxySecret: '' };
+
+  let proxyHost: string | undefined;
+  if (proxyUrl) {
+    try {
+      proxyHost = new URL(proxyUrl).host;
+    } catch {
+      proxyHost = proxyUrl;
+    }
+  }
 
   // Direct fetch helper
   async function directFetch(directTimeoutMs: number) {
@@ -171,7 +207,7 @@ export async function fetchJson(
   }
 
   // Route through proxy if configured and target is Digiflazz
-  if (proxyUrl && url.startsWith('https://api.digiflazz.com/')) {
+  if (proxyUrl && isDigiflazzTarget) {
     const proxyHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -188,20 +224,29 @@ export async function fetchJson(
         signal: AbortSignal.timeout(halfTimeout),
       });
       const text = await res.text();
+      let parsed: any;
       try {
-        return JSON.parse(text);
+        parsed = JSON.parse(text);
       } catch {
         throw new Error(
           `Proxy response bukan JSON (status ${res.status}). Awalan: ${text.substring(0, 120)}`
         );
       }
+      // Jika proxy sendiri menolak (401/404/502 error proxy tanpa body data Digiflazz)
+      if (!res.ok && !parsed?.data) {
+        throw new Error(parsed?.error || `Proxy HTTP ${res.status}`);
+      }
+      opts?.onMeta?.({ via: 'proxy', proxyConfigured: true, proxyHost });
+      return parsed;
     } catch (proxyErr: any) {
-      // Proxy gagal → fallback ke direct call dengan sisa waktu aman
-      console.warn('[fetchJson] Proxy gagal, fallback direct:', proxyErr.message);
+      const errMsg = proxyErr?.message || 'Proxy gagal dihubungi';
+      console.warn('[fetchJson] Proxy gagal, fallback direct:', errMsg);
+      opts?.onMeta?.({ via: 'direct', proxyConfigured: true, proxyHost, proxyError: errMsg });
       return directFetch(halfTimeout);
     }
   }
 
   // Direct call (non-Digiflazz or no proxy)
+  opts?.onMeta?.({ via: 'direct', proxyConfigured: false });
   return directFetch(timeoutMs);
 }

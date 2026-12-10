@@ -31,6 +31,7 @@ export async function POST() {
         username: res.username,
         usernameSource: res.usernameSource,
         triedKeys: res.triedKeys,
+        transport: res.transport,
         hint: res.hint,
         raw: res.raw,
       });
@@ -41,6 +42,7 @@ export async function POST() {
       balance: res.balance,
       username: res.username,
       keyUsed: res.keyLabel,
+      transport: res.transport,
       raw: res.raw,
     });
   } catch (err: unknown) {

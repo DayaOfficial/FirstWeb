@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getDigiflazz, fetchJson } from '@/lib/server-config';
+import { getDigiflazz, fetchJson, type DigiflazzFetchMeta } from '@/lib/server-config';
 
 const BASE = 'https://api.digiflazz.com/v1';
 
@@ -36,6 +36,7 @@ export interface DigiflazzBalanceCheckResult {
   rc?: string;
   error?: string;
   hint?: string;
+  transport?: DigiflazzFetchMeta;
   raw?: unknown;
 }
 
@@ -60,6 +61,7 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
   let lastError = 'Digiflazz menolak permintaan cek saldo';
   let lastRc = '';
   let lastRaw: unknown = null;
+  let lastMeta: DigiflazzFetchMeta | undefined;
   const triedKeys: string[] = [];
   const startedAt = Date.now();
   const MAX_TOTAL_MS = 6500;
@@ -83,7 +85,12 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
           username: cfg.username,
           sign,
         },
-        { timeoutMs: 4500 },
+        {
+          timeoutMs: 4500,
+          onMeta: (m) => {
+            lastMeta = m;
+          },
+        },
       );
 
       lastRaw = json;
@@ -113,6 +120,7 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
             keyLabel: entry.label,
             triedKeys,
             rc: rc || '00',
+            transport: lastMeta,
             raw: json,
           };
         }
@@ -131,10 +139,30 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
     }
   }
 
+  const transportDesc = lastMeta
+    ? lastMeta.via === 'proxy'
+      ? `Proxy (${lastMeta.proxyHost}) tersambung ke Digiflazz.`
+      : lastMeta.proxyConfigured
+        ? `Direct fallback (Proxy ${lastMeta.proxyHost} gagal: ${lastMeta.proxyError}).`
+        : 'Direct tanpa proxy (DIGIFLAZZ_PROXY_URL belum diset).'
+    : 'Status proxy tidak diketahui.';
+
   const isSigErr = isDigiflazzKeyError(lastRc, lastError) && (lastRc === '41' || lastError.toLowerCase().includes('signature'));
-  const hint = isSigErr
-    ? `Username dipakai: "${cfg.username}" (${cfg.usernameSource}). Key dicoba: ${triedKeys.join(', ')}. Pastikan Username API & Production Key sama persis dengan Dashboard Digiflazz → Atur Koneksi → API (bukan email/nama toko, dan pastikan bukan hanya Dev Key jika akun mewajibkan Production Key).`
-    : undefined;
+  const isIpErr = lastRc === '45' || lastError.toLowerCase().includes('ip tidak');
+
+  let hint: string | undefined;
+  if (isSigErr) {
+    hint =
+      `Jalur: ${transportDesc}\n` +
+      `Username dipakai: "${cfg.username}" (${cfg.usernameSource}). Key dicoba: ${triedKeys.join(', ')}.\n` +
+      `Pesan "Signature Anda salah" (rc: 41) berasal dari server Digiflazz — bukan dari proxy — artinya pasangan Username + Production/Dev Key ini tidak cocok di Dashboard Digiflazz → Atur Koneksi → API (mungkin key pernah di-generate ulang atau tertukar).`;
+  } else if (isIpErr) {
+    hint =
+      `Jalur: ${transportDesc}\n` +
+      `IP pengirim belum terdaftar di Whitelist IP Dashboard Digiflazz → Atur Koneksi → API.`;
+  } else if (lastMeta?.proxyError) {
+    hint = `Jalur: ${transportDesc}`;
+  }
 
   return {
     ok: false,
@@ -146,6 +174,7 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
     rc: lastRc || undefined,
     error: lastError,
     hint,
+    transport: lastMeta,
     raw: lastRaw,
   };
 }
