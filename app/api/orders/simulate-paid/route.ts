@@ -1,27 +1,23 @@
 import { createServiceClient } from '@/lib/supabase/server';
-import { getSettings } from '@/lib/server-config';
+import { getSettings, getKiPay } from '@/lib/server-config';
+import { simulateKiPayTransaction } from '@/lib/kipay';
 import { requireOwner } from '@/lib/auth-guard';
 import { confirmOrderPaid } from '@/lib/confirm-order-paid';
 import { NextResponse } from 'next/server';
 
 /**
  * POST /api/orders/simulate-paid
- * Body: { orderId: string }
- * Simulate a successful payment — ONLY active for owner when test_mode = 'true'.
+ * Body: { orderId: string, provider?: string }
+ *
+ * Simulate a successful payment — ONLY active for owner.
+ * - Jika order punya transaksi KiPay mode sandbox, panggil juga KiPay /simulate.
+ * - Jika test_mode = 'true' atau sandbox simulate berhasil, tandai paid via confirmOrderPaid.
  */
 export async function POST(req: Request) {
   const auth = await requireOwner();
   if (auth.response) return auth.response;
 
-  const settings = await getSettings(['test_mode']);
-  if (settings.test_mode !== 'true') {
-    return NextResponse.json(
-      { error: 'Mode uji tidak aktif. Aktifkan di Pengaturan owner.' },
-      { status: 403 }
-    );
-  }
-
-  const { orderId } = await req.json();
+  const { orderId, provider } = await req.json();
   if (!orderId) {
     return NextResponse.json({ error: 'orderId wajib' }, { status: 400 });
   }
@@ -29,7 +25,7 @@ export async function POST(req: Request) {
   const sb = createServiceClient();
   const { data: order } = await sb
     .from('orders')
-    .select('id, payment_status, user_id, module')
+    .select('id, payment_status, user_id, module, payment_ref, meta')
     .eq('id', orderId)
     .single();
 
@@ -43,7 +39,32 @@ export async function POST(req: Request) {
     }, { status: 400 });
   }
 
-  const res = await confirmOrderPaid(orderId, { paymentMethod: 'test_mode' });
+  const meta = (order.meta || {}) as Record<string, any>;
+  const isKiPaySandbox = meta.kipay_mode === 'sandbox' && (meta.kipay_trx_id || order.payment_ref);
+
+  const settings = await getSettings(['test_mode']);
+  if (settings.test_mode !== 'true' && !isKiPaySandbox) {
+    return NextResponse.json(
+      { error: 'Mode uji tidak aktif dan transaksi bukan mode sandbox KiPay.' },
+      { status: 403 },
+    );
+  }
+
+  if (isKiPaySandbox) {
+    const kipay = await getKiPay();
+    const sim = await simulateKiPayTransaction(
+      kipay,
+      String(meta.kipay_trx_id || order.payment_ref),
+      typeof provider === 'string' && provider ? provider : 'shopeepay',
+    );
+    if (!sim.ok && settings.test_mode !== 'true') {
+      return NextResponse.json({ error: 'Simulasi KiPay sandbox gagal: ' + (sim.error || 'Unknown') }, { status: 400 });
+    }
+  }
+
+  const res = await confirmOrderPaid(orderId, {
+    paymentMethod: isKiPaySandbox ? 'qris_sandbox' : 'test_mode',
+  });
   if (!res.ok) {
     return NextResponse.json({ error: 'Gagal: ' + (res.error || 'Unknown') }, { status: 500 });
   }
@@ -79,5 +100,5 @@ export async function POST(req: Request) {
     });
   }
 
-  return NextResponse.json({ ok: true, message: 'Pembayaran disimulasikan (mode uji)' });
+  return NextResponse.json({ ok: true, message: 'Pembayaran disimulasikan (mode uji / sandbox)' });
 }

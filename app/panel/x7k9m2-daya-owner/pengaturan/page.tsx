@@ -1,6 +1,6 @@
 'use client';
 
-import { Settings, Store, Bell, Shield, Globe, Save, FlaskConical, Loader2 } from 'lucide-react';
+import { Settings, Store, Bell, Shield, Globe, Save, FlaskConical, Loader2, Wrench } from 'lucide-react';
 import { useState, useEffect } from 'react';
 
 export default function OwnerPengaturanPage() {
@@ -11,6 +11,10 @@ export default function OwnerPengaturanPage() {
   const [notifRegistrasi, setNotifRegistrasi] = useState(true);
   const [notifPesanan, setNotifPesanan] = useState(true);
   const [testMode, setTestMode] = useState(false);
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [maintenanceMessage, setMaintenanceMessage] = useState(
+    'Website sedang dalam proses perbaikan & pengujian fitur. Silakan kembali beberapa saat lagi.',
+  );
 
   const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState(false);
@@ -28,6 +32,8 @@ export default function OwnerPengaturanPage() {
           if (settings.owner_wa) setOwnerWa(settings.owner_wa);
           if (settings.owner_email) setOwnerEmail(settings.owner_email);
           setTestMode(settings.test_mode === 'true');
+          setMaintenanceMode(settings.maintenance_mode === 'true');
+          if (settings.maintenance_message) setMaintenanceMessage(settings.maintenance_message);
           setNotifRegistrasi(settings.notif_registrasi !== 'false');
           setNotifPesanan(settings.notif_pesanan !== 'false');
         }
@@ -51,6 +57,8 @@ export default function OwnerPengaturanPage() {
           owner_wa: ownerWa,
           owner_email: ownerEmail,
           test_mode: testMode ? 'true' : 'false',
+          maintenance_mode: maintenanceMode ? 'true' : 'false',
+          maintenance_message: maintenanceMessage,
           notif_registrasi: notifRegistrasi ? 'true' : 'false',
           notif_pesanan: notifPesanan ? 'true' : 'false',
         }),
@@ -153,6 +161,36 @@ export default function OwnerPengaturanPage() {
           </div>
         </div>
 
+        {/* Mode Maintenance (Khusus Owner) */}
+        <div className="bg-surface-container-lowest rounded-xl p-6 shadow-soft border border-outline-variant/20 space-y-4">
+          <h3 className="font-bold text-sm text-on-surface flex items-center gap-2 font-[family-name:var(--font-heading)]">
+            <Wrench size={18} className="text-error" /> Mode Maintenance (Khusus Owner)
+          </h3>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold text-on-surface">Kunci Website untuk Non-Owner</p>
+              <p className="text-xs text-on-surface-variant max-w-xs">
+                Saat aktif, seluruh halaman dan API hanya dapat diakses oleh akun <strong>Owner</strong>. Pengunjung dan member lain langsung diarahkan ke halaman maintenance.
+              </p>
+            </div>
+            <button onClick={() => setMaintenanceMode(!maintenanceMode)}
+              className={`w-12 h-7 rounded-full transition-colors duration-200 relative shrink-0 ${maintenanceMode ? 'bg-error' : 'bg-gray-300'}`}>
+              <span className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow-md transition-all duration-200 ${maintenanceMode ? 'left-6' : 'left-1'}`} />
+            </button>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-on-surface mb-1.5">Pesan Halaman Maintenance</label>
+            <input type="text" value={maintenanceMessage} onChange={e => setMaintenanceMessage(e.target.value)}
+              placeholder="Website sedang dalam pemeliharaan..."
+              className="w-full bg-surface-container-low border border-outline-variant rounded-xl py-2.5 px-4 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+          </div>
+          {maintenanceMode && (
+            <div className="p-3 bg-error/10 border border-error/25 rounded-lg text-xs text-error animate-fade-in">
+              🔒 Mode Maintenance AKTIF — tidak ada user lain yang dapat membuka halaman mana pun selain Owner Anda. Jangan lupa matikan setelah selesai testing.
+            </div>
+          )}
+        </div>
+
         {/* Mode Uji */}
         <div className="bg-surface-container-lowest rounded-xl p-6 shadow-soft border border-outline-variant/20">
           <h3 className="font-bold text-sm text-on-surface mb-4 flex items-center gap-2 font-[family-name:var(--font-heading)]">
@@ -162,7 +200,7 @@ export default function OwnerPengaturanPage() {
             <div>
               <p className="text-sm font-semibold text-on-surface">Aktifkan Mode Uji</p>
               <p className="text-xs text-on-surface-variant max-w-xs">
-                Saat aktif, pembayaran <strong>tidak</strong> memanggil Pakasir. Tombol simulasi tersedia untuk menguji alur tanpa uang asli.
+                Saat aktif, pembayaran <strong>tidak</strong> memanggil KiPay. Tombol simulasi tersedia untuk menguji alur tanpa uang asli.
               </p>
             </div>
             <button onClick={() => setTestMode(!testMode)}

@@ -36,8 +36,8 @@ const PROVIDERS: ProviderDef[] = [
     },
     fields: [
       { key: 'username', label: 'Username', type: 'text', placeholder: 'Masukkan username Digiflazz' },
-      { key: 'apiKey', label: 'API Key (Development)', type: 'password', placeholder: 'dev-xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Digunakan untuk transaksi & semua operasi API' },
-      { key: 'prodKey', label: 'API Key (Production)', type: 'password', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Backup key — digunakan jika dev key gagal' },
+      { key: 'apiKey', label: 'API Key (Development)', type: 'password', placeholder: 'dev-xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Untuk mode testing / cadangan jika key production tidak diisi' },
+      { key: 'prodKey', label: 'API Key (Production)', type: 'password', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Kunci utama untuk transaksi live & cek saldo / sync produk' },
       { key: 'nomorTujuan', label: 'Nomor Tujuan (Testing)', type: 'text', placeholder: '08xxxxxxxxxx', helper: 'Nomor HP untuk testing transaksi' },
       { key: 'kodeProduk', label: 'Kode Produk (Testing)', type: 'text', placeholder: 'xld10', helper: 'Kode SKU produk untuk testing' },
     ],
@@ -59,21 +59,19 @@ const PROVIDERS: ProviderDef[] = [
     ],
   },
   {
-    id: 'npay',
-    name: 'NPay (QRIS)',
+    id: 'kipay',
+    name: 'KiPay (QRIS)',
     desc: 'Payment Gateway',
-    badge: 'NP',
+    badge: 'KP',
     bgColor: 'bg-amber-100',
     textColor: 'text-amber-600',
     settingsMap: {
-      licenseKey: 'npay_license_key',
-      webhookSecret: 'npay_webhook_secret',
-      qrisId: 'npay_qris_id',
+      apiKey: 'kipay_api_key',
+      webhookSecret: 'kipay_webhook_secret',
     },
     fields: [
-      { key: 'licenseKey', label: 'License Key', type: 'password', placeholder: 'lic_xxxxxxxxxxxx', helper: 'Dari menu Akun Saya → Keamanan Akun di NPay' },
-      { key: 'webhookSecret', label: 'Webhook Secret', type: 'password', placeholder: 'whs_xxxxxxxxxxxxxxxx', helper: 'Dari menu Akun Saya → Keamanan Akun di NPay' },
-      { key: 'qrisId', label: 'QRIS ID', type: 'text', placeholder: 'ID QRIS dari menu Daftar QRIS', helper: 'Ambil dari API /api/app/qris atau dashboard NPay' },
+      { key: 'apiKey', label: 'Project API Key', type: 'password', placeholder: 'apg_xxxxxxxxxxxx', helper: 'API Key project dari dashboard KiPay (Production / Sandbox)' },
+      { key: 'webhookSecret', label: 'Webhook Secret', type: 'password', placeholder: 'whsec_xxxxxxxxxxxxxxxx', helper: 'Secret webhook project dari dashboard KiPay untuk verifikasi X-Webhook-Signature' },
     ],
   },
   {
@@ -111,7 +109,7 @@ export default function OwnerApiPage() {
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>({
     digiflazz: { username: '', apiKey: '', nomorTujuan: '', kodeProduk: '' },
     sprintpedia: { apiKey: '', secretKey: '' },
-    npay: { licenseKey: '', webhookSecret: '', qrisId: '' },
+    kipay: { apiKey: '', webhookSecret: '' },
     smscode: { token: '', webhookSecret: '', markupPct: '', markupFlat: '' },
   });
 
@@ -151,20 +149,24 @@ export default function OwnerApiPage() {
     setTesting(null);
   };
 
-  // Test NPay connection
-  const handleTestNPay = async () => {
-    setTesting('npay');
+  // Test KiPay connection
+  const handleTestKiPay = async () => {
+    setTesting('kipay');
     setTestResult(null);
     try {
-      const res = await fetch('/api/debug/npay');
+      const res = await fetch('/api/debug/kipay');
       const data = await res.json();
       if (data.testCreate?.ok) {
-        setTestResult({ provider: 'npay', msg: `✅ Terhubung! Test QRIS berhasil (txn: ${data.testCreate.txnId})`, ok: true });
+        setTestResult({
+          provider: 'kipay',
+          msg: `✅ Terhubung (${data.testCreate.mode || 'ok'})! Test QRIS berhasil (trx: ${data.testCreate.trxId})`,
+          ok: true,
+        });
       } else {
-        setTestResult({ provider: 'npay', msg: `❌ ${data.testCreate?.error || data.error || 'Gagal koneksi'}`, ok: false });
+        setTestResult({ provider: 'kipay', msg: `❌ ${data.testCreate?.error || data.error || 'Gagal koneksi'}`, ok: false });
       }
     } catch {
-      setTestResult({ provider: 'npay', msg: '❌ Kesalahan jaringan', ok: false });
+      setTestResult({ provider: 'kipay', msg: '❌ Kesalahan jaringan', ok: false });
     }
     setTesting(null);
   };
@@ -285,8 +287,6 @@ export default function OwnerApiPage() {
   const isConnected = (providerId: string) => {
     const c = configs[providerId];
     if (!c) return false;
-    // NPay pakai licenseKey, bukan apiKey
-    if (providerId === 'npay') return !!(c.licenseKey && c.licenseKey.length > 0);
     if (providerId === 'smscode') return !!(c.token && c.token.length > 0);
     return !!(c.apiKey && c.apiKey.length > 0);
   };
@@ -443,13 +443,13 @@ export default function OwnerApiPage() {
                           Uji
                         </button>
                       )}
-                      {p.id === 'npay' && connected && (
+                      {p.id === 'kipay' && connected && (
                         <button
-                          onClick={handleTestNPay}
-                          disabled={testing === 'npay'}
+                          onClick={handleTestKiPay}
+                          disabled={testing === 'kipay'}
                           className="px-4 py-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 text-sm font-semibold hover:bg-amber-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          {testing === 'npay' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                          {testing === 'kipay' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
                           Uji
                         </button>
                       )}

@@ -1,15 +1,10 @@
 /**
  * processDigiflazz — Gateway transaksi Digiflazz (prepaid).
  *
- * Mirip processSmm, function ini:
  * 1. Ambil order dari DB
  * 2. Validasi status & module
- * 3. Kirim topup ke Digiflazz API
- * 4. Update order dengan result (provider_ref, SN, status)
- *
- * Dipanggil dari:
- * - webhook/route.ts (saat QRIS paid)
- * - simulate-paid/route.ts (test mode)
+ * 3. Kirim topup ke Digiflazz API (prioritaskan Prod Key untuk transaksi produksi)
+ * 4. Update order dengan result (provider_ref, SN, rc, status, pesan error)
  */
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
@@ -22,6 +17,7 @@ export async function processDigiflazz(orderId: string): Promise<{
   error?: string;
   ref_id?: string;
   sn?: string;
+  rc?: string;
   status?: string;
 }> {
   const sb = createServiceClient();
@@ -46,9 +42,16 @@ export async function processDigiflazz(orderId: string): Promise<{
     return { ok: false, error: 'Order ini bukan Digiflazz' };
   }
 
-  // Sudah diproses sebelumnya?
+  // Sudah sukses sebelumnya -> kembalikan data yang ada
   if (order.provider_ref && order.process_status === 'success') {
-    return { ok: true, ref_id: order.provider_ref, status: 'success' };
+    const existingMeta = (order.meta || {}) as Record<string, any>;
+    return {
+      ok: true,
+      ref_id: order.provider_ref,
+      sn: existingMeta.digi_sn || undefined,
+      rc: existingMeta.digi_rc || undefined,
+      status: 'success',
+    };
   }
 
   // 2. Ambil buyer_sku_code dari meta atau product
@@ -73,8 +76,12 @@ export async function processDigiflazz(orderId: string): Promise<{
     return { ok: false, error: errMsg };
   }
 
-  // 3. Ambil customer_no (nomor tujuan)
-  const customerNo = order.buyer_input || meta.customer_no || '';
+  // 3. Ambil & normalisasi customer_no (contoh: ML format lama "123456.789" -> "123456789")
+  const rawCustomerNo = String(order.buyer_input || meta.customer_no || '').trim();
+  const customerNo = /^\d+\.\d+$/.test(rawCustomerNo)
+    ? rawCustomerNo.replace(/\./g, '')
+    : rawCustomerNo;
+
   if (!customerNo) {
     const errMsg = 'Nomor tujuan (customer_no) kosong';
     await sb.from('orders').update({
@@ -84,10 +91,10 @@ export async function processDigiflazz(orderId: string): Promise<{
     return { ok: false, error: errMsg };
   }
 
-  // 4. Dapatkan credentials
+  // 4. Dapatkan credentials (terima prodKey walaupun devKey kosong)
   const cfg = await getDigiflazz();
-  if (!cfg.username || !cfg.apiKey) {
-    const errMsg = 'Konfigurasi Digiflazz belum ada';
+  if (!cfg.username || cfg.transactionKeys.length === 0) {
+    const errMsg = 'Konfigurasi Digiflazz (username / API key) belum lengkap';
     await sb.from('orders').update({
       process_status: 'failed',
       meta: { ...meta, digi_error: errMsg },
@@ -95,12 +102,26 @@ export async function processDigiflazz(orderId: string): Promise<{
     return { ok: false, error: errMsg };
   }
 
-  // 5. Buat ref_id unik (gunakan order_code agar idempoten)
-  const refId = order.order_code || `DM-${orderId.substring(0, 8)}`;
+  // 5. Tentukan ref_id:
+  //    - Jika order sedang processing & punya provider_ref, pakai ref_id yang sama (cek status / idempoten)
+  //    - Jika order gagal sebelumnya dari respons Digiflazz (digi_status === 'Gagal'), buat suffix retry agar tidak ditolak duplicate ref_id
+  const baseCode = order.order_code || `DM-${orderId.substring(0, 8)}`;
+  const isRetryAfterProviderFail =
+    order.process_status === 'failed' &&
+    Boolean(order.provider_ref) &&
+    String(meta.digi_status || '').toLowerCase() === 'gagal';
 
-  // 6. Kirim ke Digiflazz — coba dev key (transaksi) dulu, fallback ke prod key
+  const nextRetryCount = isRetryAfterProviderFail ? Number(meta.digi_retry_count || 0) + 1 : Number(meta.digi_retry_count || 0);
+  const refId = isRetryAfterProviderFail
+    ? `${baseCode}-R${nextRetryCount}`
+    : (order.provider_ref || baseCode);
+
+  // 6. Urutan key: transaksi real pakai Production Key dulu (fallback Dev Key), mode testing pakai Dev Key dulu
   const testing = process.env.DIGIFLAZZ_TESTING === 'true';
-  const keysToTry = cfg.transactionKeys;
+  const orderedRaw = testing
+    ? [cfg.apiKey, cfg.prodKey]
+    : [cfg.prodKey, cfg.apiKey];
+  const keysToTry = Array.from(new Set(orderedRaw.filter(Boolean)));
 
   console.log('[processDigiflazz] Mengirim ke Digiflazz:', {
     buyer_sku_code: buyerSkuCode,
@@ -111,6 +132,7 @@ export async function processDigiflazz(orderId: string): Promise<{
   });
 
   let lastError = '';
+  let lastRc = '';
 
   for (const currentKey of keysToTry) {
     const sign = crypto
@@ -119,74 +141,86 @@ export async function processDigiflazz(orderId: string): Promise<{
       .digest('hex');
 
     try {
-      const json = await fetchJson(`${BASE}/transaction`, {
+      const payload: Record<string, unknown> = {
         username: cfg.username,
         buyer_sku_code: buyerSkuCode,
         customer_no: customerNo,
         ref_id: refId,
         sign,
-        testing,
-      });
+      };
+      if (testing) payload.testing = true;
 
-      const d = json.data;
+      const json = await fetchJson(`${BASE}/transaction`, payload);
+
+      const d = json?.data;
       console.log('[processDigiflazz] Response:', JSON.stringify(d));
 
-      // Response kosong = proxy/API error
       if (!d || typeof d !== 'object') {
-        console.error('[processDigiflazz] Response kosong/invalid:', JSON.stringify(json));
-        lastError = 'Response Digiflazz kosong atau tidak valid';
+        lastError = json?.message || 'Response Digiflazz kosong atau tidak valid';
         continue;
       }
 
-      // Jika signature salah, coba key berikutnya
-      if (d.rc === '41' && keysToTry.length > 1) {
-        console.log('[processDigiflazz] Signature salah, mencoba key lain...');
-        lastError = d.message || 'Signature salah';
+      const rcStr = String(d.rc || '');
+      const msgStr = String(d.message || '');
+      const msgLower = msgStr.toLowerCase();
+
+      // Fallback ke key lain jika error auth/signature/IP/development key mismatch
+      const isKeyOrIpError =
+        rcStr === '41' ||
+        rcStr === '44' ||
+        rcStr === '45' ||
+        msgLower.includes('signature') ||
+        msgLower.includes('development') ||
+        msgLower.includes('ip tidak');
+
+      if (isKeyOrIpError && keysToTry.length > 1) {
+        lastError = msgStr || `Digiflazz rc:${rcStr}`;
+        lastRc = rcStr;
         continue;
       }
 
-      // Jika IP tidak dikenali, coba key berikutnya
-      if (d.rc === '45') {
-        console.error('[processDigiflazz] IP tidak dikenali:', d.message);
-        lastError = d.message || 'IP tidak dikenali';
-        continue;
-      }
-
-      // Map Digiflazz status ke internal status
       const statusRaw = String(d.status || '').toLowerCase();
       let processStatus = 'processing';
       if (statusRaw === 'sukses') processStatus = 'success';
       else if (statusRaw === 'gagal') processStatus = 'failed';
       else if (statusRaw === 'pending') processStatus = 'processing';
-      // Jika status tidak dikenali dan tidak ada SN, anggap gagal
       else if (!statusRaw && !d.sn) processStatus = 'failed';
 
-      // Update order
       await sb.from('orders').update({
         provider_ref: refId,
         process_status: processStatus,
+        updated_at: new Date().toISOString(),
         meta: {
           ...meta,
           buyer_sku_code: buyerSkuCode,
           customer_no: customerNo,
-          digi_status: d?.status,
-          digi_message: d?.message,
-          digi_rc: d?.rc,
+          digi_retry_count: nextRetryCount,
+          digi_status: d?.status || (processStatus === 'failed' ? 'Gagal' : 'Pending'),
+          digi_message: d?.message || null,
+          digi_rc: d?.rc || null,
           digi_sn: d?.sn || null,
           digi_price: d?.price,
           digi_last_saldo: d?.buyer_last_saldo,
+          digi_error: processStatus === 'failed' ? (d?.message || 'Transaksi Digiflazz gagal') : null,
           digi_last_check: new Date().toISOString(),
         },
       }).eq('id', order.id);
 
       if (processStatus === 'failed') {
-        return { ok: false, error: d?.message || 'Transaksi gagal', ref_id: refId, status: processStatus };
+        return {
+          ok: false,
+          error: d?.message ? `${d.message}${rcStr ? ` (rc: ${rcStr})` : ''}` : 'Transaksi gagal',
+          ref_id: refId,
+          rc: rcStr || undefined,
+          status: processStatus,
+        };
       }
 
       return {
         ok: true,
         ref_id: refId,
         sn: d?.sn || undefined,
+        rc: rcStr || undefined,
         status: processStatus,
       };
     } catch (err: unknown) {
@@ -197,11 +231,18 @@ export async function processDigiflazz(orderId: string): Promise<{
   }
 
   // Semua key gagal
-  console.error('[processDigiflazz] Semua key gagal:', lastError);
+  const finalErr = lastError || 'Gagal memproses transaksi Digiflazz';
+  console.error('[processDigiflazz] Semua key gagal:', finalErr);
   await sb.from('orders').update({
     process_status: 'failed',
-    meta: { ...meta, digi_error: lastError },
+    meta: {
+      ...meta,
+      customer_no: customerNo,
+      digi_rc: lastRc || meta.digi_rc || null,
+      digi_error: finalErr,
+      digi_last_check: new Date().toISOString(),
+    },
   }).eq('id', order.id);
 
-  return { ok: false, error: lastError };
+  return { ok: false, error: finalErr, rc: lastRc || undefined };
 }

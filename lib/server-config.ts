@@ -68,15 +68,14 @@ export async function getSprint() {
 }
 
 /**
- * Get NPay (QRIS) credentials.
+ * Get KiPay (QRIS) credentials.
  * Source priority: Supabase settings → process.env
  */
-export async function getNPay() {
-  const m = await getSettings(['npay_license_key', 'npay_webhook_secret', 'npay_qris_id']);
+export async function getKiPay() {
+  const m = await getSettings(['kipay_api_key', 'kipay_webhook_secret']);
   return {
-    licenseKey: m.npay_license_key || process.env.NPAY_LICENSE_KEY || '',
-    webhookSecret: m.npay_webhook_secret || process.env.NPAY_WEBHOOK_SECRET || '',
-    qrisId: m.npay_qris_id || process.env.NPAY_QRIS_ID || '',
+    apiKey: m.kipay_api_key || process.env.KIPAY_API_KEY || '',
+    webhookSecret: m.kipay_webhook_secret || process.env.KIPAY_WEBHOOK_SECRET || '',
   };
 }
 

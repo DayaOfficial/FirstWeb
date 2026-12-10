@@ -326,6 +326,8 @@ export default function SMMPanelPage() {
           qrImage={state.qrImage}
           testMode={state.testMode}
           amount={state.nominal?.price_sell || state.nominal?.price || 0}
+          totalPayment={state.totalPayment ?? undefined}
+          expiresAt={state.expiresAt ?? undefined}
           productName={state.product?.name || 'SMM Panel'}
         />
       </div>

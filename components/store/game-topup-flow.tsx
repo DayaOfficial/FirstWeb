@@ -308,6 +308,8 @@ export default function GameTopUpFlow({ game, nominals, inputSchema }: GameTopUp
           qrImage={state.qrImage}
           testMode={state.testMode}
           amount={state.nominal?.price_sell || state.nominal?.price || 0}
+          totalPayment={state.totalPayment ?? undefined}
+          expiresAt={state.expiresAt ?? undefined}
           productName={`${game.name} — ${state.nominal?.name}`}
         />
       )}

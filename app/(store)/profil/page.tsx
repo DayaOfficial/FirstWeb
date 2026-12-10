@@ -1,5 +1,5 @@
 import { createClient, createServiceClient } from '@/lib/supabase/server';
-import { verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
+import { verifyAndConfirmKiPayOrder } from '@/lib/confirm-order-paid';
 import { redirect } from 'next/navigation';
 import ProfilView from './profil-view';
 
@@ -46,13 +46,13 @@ export default async function ProfilPage() {
     .order('created_at', { ascending: false })
     .limit(100);
 
-  // Rekonsiliasi otomatis order pending/expired 48 jam terakhir dengan NPay
+  // Rekonsiliasi otomatis order pending/expired 48 jam terakhir dengan KiPay
   const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
   const toCheck = (orders ?? [])
     .filter((o: any) =>
       (o.payment_status === 'pending' || o.payment_status === 'expired') &&
       new Date(o.created_at).getTime() >= cutoffMs &&
-      (o.meta?.npay_txn_id || o.payment_ref)
+      (o.meta?.kipay_trx_id || o.payment_ref)
     )
     .slice(0, 5);
 
@@ -60,8 +60,8 @@ export default async function ProfilPage() {
     let anyUpdated = false;
     await Promise.allSettled(
       toCheck.map(async (o: any) => {
-        if (!o.meta?.npay_txn_id && !o.payment_ref) return;
-        const r = await verifyAndConfirmNPayOrder(o.id, { allowExpired: true });
+        if (!o.meta?.kipay_trx_id && !o.payment_ref) return;
+        const r = await verifyAndConfirmKiPayOrder(o.id, { allowExpired: true });
         if (r.paid) anyUpdated = true;
       })
     );

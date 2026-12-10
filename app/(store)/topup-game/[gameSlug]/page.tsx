@@ -11,7 +11,7 @@ const FALLBACK_INPUT_SCHEMAS: Record<string, any> = {
       { key: 'user_id', label: 'User ID', type: 'number', required: true, placeholder: 'Contoh: 123456789', helper: 'Ketuk profil, salin ID' },
       { key: 'zone_id', label: 'Zone ID', type: 'number', required: true, placeholder: 'Contoh: 1234', helper: 'Angka dalam kurung setelah ID' },
     ],
-    format_customer_no: '{user_id}.{zone_id}',
+    format_customer_no: '{user_id}{zone_id}',
   },
   'free_fire': {
     fields: [{ key: 'player_id', label: 'Player ID', type: 'number', required: true, placeholder: 'Contoh: 123456789', helper: 'Lihat di profil, di bawah nickname' }],
@@ -124,12 +124,18 @@ export default async function GameDetailPage({ params }: { params: Promise<{ gam
     .eq('game_key', gameKey)
     .single();
 
-  const inputSchema = (template?.input_schema as any)
+  const rawSchema = (template?.input_schema as any)
     || FALLBACK_INPUT_SCHEMAS[gameKey]
     || {
       fields: [{ key: 'player_id', label: 'ID Pemain', type: 'text', required: true, placeholder: 'Masukkan ID' }],
       format_customer_no: '{player_id}',
     };
+
+  // Digiflazz mewajibkan UserID + ZoneID Mobile Legends digabung tanpa titik
+  const inputSchema =
+    gameKey === 'mobile_legends' && rawSchema?.format_customer_no === '{user_id}.{zone_id}'
+      ? { ...rawSchema, format_customer_no: '{user_id}{zone_id}' }
+      : rawSchema;
 
   // Map DB products ke nominals format
   const nominals = products.map(n => ({

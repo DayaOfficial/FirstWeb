@@ -1,6 +1,6 @@
 import { createServiceClient } from '@/lib/supabase/server';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
-import { verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
+import { verifyAndConfirmKiPayOrder } from '@/lib/confirm-order-paid';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -8,9 +8,8 @@ export const dynamic = 'force-dynamic';
 /**
  * GET /api/orders/resume?orderId=...
  *
- * Mengambil data order yang masih pending untuk melanjutkan pembayaran.
- * Jika order sudah dibayar/ACC di NPay (termasuk yang sempat melewati expires_at),
- * langsung konfirmasi dan kembalikan alreadyPaid: true.
+ * Mengambil data order pending untuk melanjutkan pembayaran QRIS KiPay.
+ * Jika sudah dibayar di KiPay, langsung konfirmasi dan kembalikan alreadyPaid: true.
  */
 export async function GET(req: NextRequest) {
   const auth = await requireUser();
@@ -25,7 +24,7 @@ export async function GET(req: NextRequest) {
   const sb = createServiceClient();
   const { data: order, error } = await sb
     .from('orders')
-    .select('id, order_code, module, product_name, amount, payment_status, qris_url, expires_at, created_at, user_id, meta')
+    .select('id, order_code, module, product_name, amount, payment_status, payment_ref, qris_url, expires_at, created_at, user_id, meta')
     .eq('id', orderId)
     .single();
 
@@ -52,9 +51,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Order sudah dibatalkan' }, { status: 400 });
   }
 
-  // Cek ke NPay sebelum menolak order expired — agar pembayaran yang sudah ACC tidak tertolak
+  // Cek ke KiPay sebelum menolak order expired — agar pembayaran yang baru masuk tidak tertolak
   try {
-    const check = await verifyAndConfirmNPayOrder(order.id, { allowExpired: true });
+    const check = await verifyAndConfirmKiPayOrder(order.id, { allowExpired: true });
     if (check.paid) {
       return NextResponse.json({
         alreadyPaid: true,
@@ -64,6 +63,12 @@ export async function GET(req: NextRequest) {
         productName: order.product_name,
         amount: Number(order.amount),
       });
+    }
+    if (check.payment_status === 'canceled') {
+      return NextResponse.json({ error: 'Order sudah dibatalkan' }, { status: 400 });
+    }
+    if (check.payment_status === 'expired') {
+      return NextResponse.json({ error: 'Order sudah kedaluwarsa' }, { status: 410 });
     }
   } catch { /* lanjut cek expiry */ }
 
@@ -80,6 +85,7 @@ export async function GET(req: NextRequest) {
   }
 
   const meta = (order.meta || {}) as Record<string, any>;
+  const hasKiPayTrx = Boolean(meta.kipay_trx_id || order.payment_ref);
 
   return NextResponse.json({
     orderId: order.id,
@@ -87,10 +93,11 @@ export async function GET(req: NextRequest) {
     module: order.module,
     productName: order.product_name,
     amount: Number(order.amount),
-    qrString: order.qris_url || null,
-    qrImage: meta.npay_qr_image ?? null,
-    totalPayment: meta.npay_total ?? null,
-    npayError: meta.npay_error ?? null,
+    qrString: order.qris_url || meta.kipay_qr_payload || null,
+    qrImage: hasKiPayTrx ? `/api/orders/qr/${order.id}` : null,
+    totalPayment: meta.kipay_amount ?? null,
+    uniqueCode: meta.kipay_unique_code ?? null,
+    gatewayError: meta.gateway_error ?? null,
     expiresAt: expiresAt.toISOString(),
   });
 }

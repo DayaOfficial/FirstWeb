@@ -78,6 +78,8 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
               orderId: p.orderId,
               qrString: p.qrString || null,
               qrImage: p.qrImage || null,
+              totalPayment: p.totalPayment ?? null,
+              expiresAt: p.expiresAt ?? null,
               testMode: p.testMode || false,
             });
             setStep('payment');
@@ -375,6 +377,8 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
                 orderId: data.orderId,
                 qrString: data.qrString || null,
                 qrImage: data.qrImage || null,
+                totalPayment: data.totalPayment ?? null,
+                expiresAt: data.expiresAt ?? null,
                 testMode: data.testMode || false,
               });
 
@@ -384,6 +388,8 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
                   orderId: data.orderId,
                   qrString: data.qrString || null,
                   qrImage: data.qrImage || null,
+                  totalPayment: data.totalPayment ?? null,
+                  expiresAt: data.expiresAt ?? null,
                   testMode: data.testMode || false,
                   selectedAppId: selectedApp?.id,
                   selectedPlanId: selectedPlan?.id,
@@ -408,6 +414,8 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
           qrImage={state.qrImage}
           testMode={state.testMode}
           amount={price}
+          totalPayment={state.totalPayment ?? undefined}
+          expiresAt={state.expiresAt ?? undefined}
           productName={`${selectedApp?.name} — ${selectedPlan?.name}`}
           onSuccess={handlePaymentSuccess}
           onCancel={() => {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
 import { requireOwner } from '@/lib/auth-guard';
-import { confirmOrderPaid, verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
+import { confirmOrderPaid, verifyAndConfirmKiPayOrder } from '@/lib/confirm-order-paid';
 import { processSmm } from '@/lib/process-smm';
 import { processDigiflazz } from '@/lib/process-digiflazz';
 
@@ -18,7 +18,7 @@ export async function GET() {
   const sb = createServiceClient();
   const { data, error } = await sb
     .from('orders')
-    .select('id, order_code, product_name, module, amount, buyer_name, payment_status, process_status, payment_ref, provider_ref, meta, created_at')
+    .select('id, order_code, product_name, module, amount, buyer_name, buyer_input, payment_status, process_status, payment_ref, provider_ref, meta, created_at')
     .order('created_at', { ascending: false })
     .limit(150);
 
@@ -31,14 +31,14 @@ export async function GET() {
 
 /**
  * POST /api/owner/orders/confirm
- * Body: { orderId: string, action: 'verify_npay' | 'manual_approve' | 'retry_fulfill' }
+ * Body: { orderId: string, action: 'verify_kipay' | 'manual_approve' | 'retry_fulfill' }
  */
 export async function POST(req: Request) {
   const auth = await requireOwner();
   if (auth.response) return auth.response;
 
   const { orderId, action } = await req.json();
-  if (!orderId || !['verify_npay', 'manual_approve', 'retry_fulfill'].includes(action)) {
+  if (!orderId || !['verify_kipay', 'manual_approve', 'retry_fulfill'].includes(action)) {
     return NextResponse.json({ error: 'Parameter tidak valid' }, { status: 400 });
   }
 
@@ -53,22 +53,22 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
-  if (action === 'verify_npay') {
-    const res = await verifyAndConfirmNPayOrder(order.id, { allowExpired: true });
+  if (action === 'verify_kipay') {
+    const res = await verifyAndConfirmKiPayOrder(order.id, { allowExpired: true });
     if (!res.paid) {
       return NextResponse.json({
         ok: false,
         paid: false,
         payment_status: res.payment_status,
-        npayStatus: res.npayStatus || null,
-        error: res.error || `NPay status: ${res.npayStatus || 'belum dibayar'}`,
+        gatewayStatus: res.gatewayStatus || null,
+        error: res.error || `Status KiPay: ${res.gatewayStatus || 'belum dibayar'}`,
       });
     }
     return NextResponse.json({
       ok: true,
       paid: true,
       payment_status: 'paid',
-      message: `Pembayaran ${order.order_code} dikonfirmasi dari NPay.`,
+      message: `Pembayaran ${order.order_code} dikonfirmasi dari KiPay.`,
     });
   }
 
@@ -100,7 +100,13 @@ export async function POST(req: Request) {
   if (order.module === 'digiflazz') {
     const r = await processDigiflazz(order.id);
     if (!r.ok) return NextResponse.json({ error: r.error || 'Gagal proses Digiflazz' }, { status: 500 });
-    return NextResponse.json({ ok: true, message: `Digiflazz diproses (${r.sn || r.status || 'OK'})` });
+    return NextResponse.json({
+      ok: true,
+      message:
+        r.status === 'success'
+          ? `Digiflazz sukses${r.sn ? ` (SN: ${r.sn})` : ''}`
+          : `Digiflazz status: ${r.status || 'processing'}${r.sn ? ` (SN: ${r.sn})` : ''}`,
+    });
   }
 
   return NextResponse.json({ ok: true, message: 'Tidak ada proses otomatis untuk modul ini' });

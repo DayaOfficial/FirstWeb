@@ -43,6 +43,12 @@ interface OrderRow {
     smm_remains?: number;
     smm_charge?: number;
     smm_last_check?: string;
+    smm_error?: string;
+    digi_sn?: string | null;
+    digi_message?: string | null;
+    digi_error?: string | null;
+    digi_rc?: string | null;
+    digi_status?: string | null;
     phone_number?: string;
     otp_code?: string;
     smscode_order_id?: number;
@@ -162,11 +168,12 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Manual sync individual order
-  const handleSyncOrder = async (orderId: string) => {
+  // Manual sync individual order (SMM atau Digiflazz)
+  const handleSyncOrder = async (orderId: string, module = 'sprintpedia') => {
     setSyncingIds(prev => new Set(prev).add(orderId));
     try {
-      const res = await fetch('/api/orders/check-smm', {
+      const endpoint = module === 'digiflazz' ? '/api/orders/check-digiflazz' : '/api/orders/check-smm';
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order_id: orderId }),
@@ -175,6 +182,20 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
         const data = await res.json();
         setOrders(prev => prev.map(o => {
           if (o.id !== orderId) return o;
+          if (module === 'digiflazz') {
+            return {
+              ...o,
+              process_status: data.status || o.process_status,
+              meta: {
+                ...o.meta,
+                digi_sn: data.sn !== undefined ? data.sn : o.meta?.digi_sn,
+                digi_message: data.message !== undefined ? data.message : o.meta?.digi_message,
+                digi_rc: data.rc !== undefined ? data.rc : o.meta?.digi_rc,
+                digi_status: data.digi_status !== undefined ? data.digi_status : o.meta?.digi_status,
+                digi_error: data.status === 'failed' ? (data.error || data.message || o.meta?.digi_error) : null,
+              },
+            };
+          }
           return {
             ...o,
             process_status: data.status,
@@ -222,11 +243,11 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
           router.push(`/nokos?resume=${order.id}`);
         }
       } else {
-        const info = data?.error || (data?.npayStatus ? `Status NPay: ${data.npayStatus}` : 'Pembayaran belum terdeteksi di NPay.');
+        const info = data?.error || (data?.gatewayStatus ? `Status pembayaran: ${data.gatewayStatus}` : 'Pembayaran belum terdeteksi di KiPay.');
         setPayCheckMsg(prev => ({ ...prev, [order.id]: info }));
       }
     } catch {
-      setPayCheckMsg(prev => ({ ...prev, [order.id]: 'Gagal mengecek status NPay (jaringan).' }));
+      setPayCheckMsg(prev => ({ ...prev, [order.id]: 'Gagal mengecek status pembayaran (jaringan).' }));
     }
     setCheckingPayId(null);
   };
@@ -605,13 +626,53 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                     {/* Sync button for SMM orders */}
                     {order.module === 'sprintpedia' && order.provider_ref && order.process_status !== 'success' && (
                       <button
-                        onClick={() => handleSyncOrder(order.id)}
+                        onClick={() => handleSyncOrder(order.id, 'sprintpedia')}
                         disabled={syncingIds.has(order.id)}
                         className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-all disabled:opacity-50 cursor-pointer"
                       >
                         {syncingIds.has(order.id) ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                         {syncingIds.has(order.id) ? 'Menyinkronkan...' : 'Cek Status Terbaru'}
                       </button>
+                    )}
+
+                    {/* Digiflazz details & status check */}
+                    {order.module === 'digiflazz' && order.payment_status === 'paid' && (
+                      <div className="space-y-2">
+                        {(order.meta?.digi_sn || order.meta?.digi_message || order.meta?.digi_error) && (
+                          <div className="bg-surface-container-lowest rounded-xl p-3 border border-outline-variant/15 space-y-1.5 text-xs">
+                            <p className="text-[10px] uppercase tracking-wider text-on-surface-variant font-semibold">
+                              Detail Transaksi Digiflazz
+                            </p>
+                            {order.meta?.digi_sn && (
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-on-surface-variant shrink-0">SN / Token:</span>
+                                <span className="font-bold text-accent-green font-mono text-right break-all">
+                                  {order.meta.digi_sn}
+                                </span>
+                              </div>
+                            )}
+                            {(order.meta?.digi_error || order.meta?.digi_message) && (
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-on-surface-variant shrink-0">Keterangan:</span>
+                                <span className={`font-medium text-right break-words ${order.process_status === 'failed' ? 'text-error' : 'text-on-surface'}`}>
+                                  {order.meta.digi_error || order.meta.digi_message}
+                                  {order.meta?.digi_rc ? ` (RC: ${order.meta.digi_rc})` : ''}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {order.process_status === 'processing' && (
+                          <button
+                            onClick={() => handleSyncOrder(order.id, 'digiflazz')}
+                            disabled={syncingIds.has(order.id)}
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-all disabled:opacity-50 cursor-pointer"
+                          >
+                            {syncingIds.has(order.id) ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                            {syncingIds.has(order.id) ? 'Memeriksa Digiflazz...' : 'Cek Status & SN Terbaru'}
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     {/* Nokos-specific details */}
@@ -698,7 +759,7 @@ export default function ProfilView({ profile: initialProfile, orders: initialOrd
                           className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 transition-all disabled:opacity-50"
                         >
                           {checkingPayId === order.id ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                          {checkingPayId === order.id ? 'Memeriksa NPay...' : 'Cek Ulang Status Pembayaran (Sudah Transfer / ACC)'}
+                          {checkingPayId === order.id ? 'Memeriksa KiPay...' : 'Cek Ulang Status Pembayaran (Sudah Transfer / ACC)'}
                         </button>
                         {payCheckMsg[order.id] && (
                           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

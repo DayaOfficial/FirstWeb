@@ -11,9 +11,11 @@ interface OrderRow {
   module: string;
   amount: number;
   buyer_name: string | null;
+  buyer_input?: string | null;
   payment_status: string;
   process_status: string;
   provider_ref?: string | null;
+  meta?: Record<string, any> | null;
   created_at: string;
 }
 
@@ -67,7 +69,7 @@ export default function OwnerPesananPage() {
 
   useEffect(() => { loadOrders(); }, []);
 
-  const handleOrderAction = async (orderId: string, action: 'verify_npay' | 'manual_approve' | 'retry_fulfill') => {
+  const handleOrderAction = async (orderId: string, action: 'verify_kipay' | 'manual_approve' | 'retry_fulfill') => {
     if (action === 'manual_approve' && !confirm('ACC manual pembayaran order ini? Order akan langsung ditandai lunas dan diproses.')) {
       return;
     }
@@ -141,7 +143,7 @@ export default function OwnerPesananPage() {
             <ShoppingCart size={28} className="text-primary" />
             Pesanan
           </h2>
-          <p className="text-sm text-on-surface-variant mt-1">Kelola, cek NPay, dan ACC pesanan masuk.</p>
+          <p className="text-sm text-on-surface-variant mt-1">Kelola, cek KiPay, dan ACC pesanan masuk.</p>
         </div>
         <div className="flex items-center gap-3">
           {stuckCount > 0 && (
@@ -215,7 +217,7 @@ export default function OwnerPesananPage() {
               </thead>
               <tbody className="divide-y divide-outline-variant/50">
                 {filtered.map(order => {
-                  const isBusyNpay = actionId === `${order.id}:verify_npay`;
+                  const isBusyKipay = actionId === `${order.id}:verify_kipay`;
                   const isBusyAcc = actionId === `${order.id}:manual_approve`;
                   const isBusyRetry = actionId === `${order.id}:retry_fulfill`;
 
@@ -232,7 +234,21 @@ export default function OwnerPesananPage() {
                       </td>
                       <td className="py-3 px-4">
                         <span className="text-sm text-on-surface block">{order.product_name}</span>
-                        <span className="text-[10px] text-on-surface-variant">{order.module}</span>
+                        <span className="text-[10px] text-on-surface-variant block">
+                          {order.module}
+                          {order.buyer_input ? ` · Tujuan: ${order.buyer_input}` : ''}
+                        </span>
+                        {order.meta?.digi_sn && (
+                          <span className="text-[11px] font-mono text-green-700 block mt-0.5">
+                            SN: {order.meta.digi_sn}
+                          </span>
+                        )}
+                        {(order.meta?.digi_error || order.meta?.digi_message || order.meta?.smm_error) && order.process_status === 'failed' && (
+                          <span className="text-[11px] text-red-600 block mt-0.5 max-w-xs break-words">
+                            {order.meta.digi_error || order.meta.digi_message || order.meta.smm_error}
+                            {order.meta.digi_rc ? ` (rc: ${order.meta.digi_rc})` : ''}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-sm font-semibold text-on-surface">{formatRupiah(Number(order.amount))}</td>
                       <td className="py-3 px-4">
@@ -251,12 +267,12 @@ export default function OwnerPesananPage() {
                           {order.payment_status !== 'paid' && (
                             <>
                               <button
-                                onClick={() => handleOrderAction(order.id, 'verify_npay')}
+                                onClick={() => handleOrderAction(order.id, 'verify_kipay')}
                                 disabled={!!actionId}
                                 className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold hover:bg-blue-100 disabled:opacity-50 inline-flex items-center gap-1"
                               >
-                                {isBusyNpay ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                                Cek NPay
+                                {isBusyKipay ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                                Cek KiPay
                               </button>
                               <button
                                 onClick={() => handleOrderAction(order.id, 'manual_approve')}
@@ -270,14 +286,15 @@ export default function OwnerPesananPage() {
                           )}
                           {order.payment_status === 'paid' &&
                             (order.module === 'sprintpedia' || order.module === 'digiflazz') &&
-                            ['waiting', 'failed'].includes(order.process_status) && (
+                            (['waiting', 'failed'].includes(order.process_status) ||
+                              (order.module === 'digiflazz' && order.process_status === 'processing')) && (
                               <button
                                 onClick={() => handleOrderAction(order.id, 'retry_fulfill')}
                                 disabled={!!actionId}
                                 className="px-2.5 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-semibold hover:bg-amber-600 disabled:opacity-50 inline-flex items-center gap-1"
                               >
                                 {isBusyRetry ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                                Proses Ulang
+                                {order.process_status === 'processing' ? 'Cek Status' : 'Proses Ulang'}
                               </button>
                             )}
                         </div>

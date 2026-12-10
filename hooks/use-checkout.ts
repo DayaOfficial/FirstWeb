@@ -34,6 +34,8 @@ export interface CheckoutState {
   qrisUrl: string | null;
   qrString: string | null;
   qrImage: string | null;
+  totalPayment?: number | null;
+  expiresAt?: string | null;
   testMode: boolean;
   error: string | null;
 }
@@ -57,6 +59,8 @@ function restorePending(productName: string | undefined): Partial<CheckoutState>
         qrisUrl: p.qrisUrl || null,
         qrString: p.qrString || null,
         qrImage: p.qrImage || null,
+        totalPayment: p.totalPayment ?? null,
+        expiresAt: p.expiresAt ?? null,
         testMode: p.testMode || false,
         nominal: p.nominal || null,
         targetInput: p.targetInput || '',
@@ -85,6 +89,8 @@ export function useCheckout(product: CheckoutProduct | null) {
       qrisUrl: null,
       qrString: null,
       qrImage: null,
+      totalPayment: null,
+      expiresAt: null,
       testMode: false,
       error: null,
     };
@@ -125,6 +131,8 @@ export function useCheckout(product: CheckoutProduct | null) {
           body: JSON.stringify({
             product_id: state.nominal?.id || state.product?.id,
             product_name: state.nominal?.name || state.product?.name,
+            product_category: state.product?.category,
+            module_hint: state.product?.category === 'SMM' ? 'sprintpedia' : undefined,
             target_input: state.targetInput,
             duration: state.duration,
             nominal_code: state.nominal?.buyer_sku_code || state.nominal?.provider_code,
@@ -152,13 +160,24 @@ export function useCheckout(product: CheckoutProduct | null) {
             qrisUrl: data.qrisUrl,
             qrString: data.qrString || null,
             qrImage: data.qrImage || null,
+            totalPayment: data.totalPayment ?? null,
+            expiresAt: data.expiresAt ?? null,
             testMode: data.testMode || false,
             nominal: state.nominal,
             targetInput: state.targetInput,
           }));
         } catch { /* ignore */ }
 
-        go({ orderId: data.orderId, qrisUrl: data.qrisUrl, qrString: data.qrString || null, qrImage: data.qrImage || null, testMode: data.testMode || false, step: 'payment' });
+        go({
+          orderId: data.orderId,
+          qrisUrl: data.qrisUrl,
+          qrString: data.qrString || null,
+          qrImage: data.qrImage || null,
+          totalPayment: data.totalPayment ?? null,
+          expiresAt: data.expiresAt ?? null,
+          testMode: data.testMode || false,
+          step: 'payment',
+        });
       } catch {
         go({ error: 'Koneksi gagal. Coba lagi.', step: 'confirm' });
       }
@@ -197,6 +216,8 @@ export function useCheckout(product: CheckoutProduct | null) {
         qrisUrl: null,
         qrString: null,
         qrImage: null,
+        totalPayment: null,
+        expiresAt: null,
         testMode: false,
         error: null,
       });

@@ -1,10 +1,9 @@
 import { createServiceClient } from '@/lib/supabase/server';
-import { getSettings, getNPay } from '@/lib/server-config';
+import { getSettings, getKiPay } from '@/lib/server-config';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { getLiveSmmServices } from '@/lib/sprint-catalog';
-import { getProducts } from '@/lib/smscode';
 import { generateOrderCode } from '@/lib/utils';
-import { createNPayQris } from '@/lib/npay';
+import { createKiPayTransaction } from '@/lib/kipay';
 import { NextResponse } from 'next/server';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,6 +24,7 @@ export async function POST(req: Request) {
     product_id,
     plan_id,
     product_name,
+    product_category,
     target_input,
     nominal_code,
     nominal_name,
@@ -32,10 +32,6 @@ export async function POST(req: Request) {
     buyer_name,
     buyer_phone,
     module_hint,
-    nokos_country_id,
-    nokos_platform_id,
-    nokos_operator_id,
-    nokos_catalog_product_id,
   } = body;
 
   const serviceSupabase = createServiceClient();
@@ -50,56 +46,12 @@ export async function POST(req: Request) {
   let serverAmount = 0;
   const meta: Record<string, any> = {};
 
-  // 1. NOKOS: harga wajib dihitung ulang dari katalog SMSCode + markup server
+  // 1. NOKOS: sementara dinonaktifkan
   if (module_hint === 'nokos') {
-    const countryId = Number(nokos_country_id);
-    const platformId = Number(nokos_platform_id);
-    const catalogProductId = Number(nokos_catalog_product_id);
-    const operatorId =
-      nokos_operator_id !== undefined && nokos_operator_id !== null && nokos_operator_id !== ''
-        ? Number(nokos_operator_id)
-        : undefined;
-
-    if (!Number.isFinite(countryId) || !Number.isFinite(platformId) || !Number.isFinite(catalogProductId)) {
-      return NextResponse.json({ error: 'Parameter produk Nokos tidak lengkap' }, { status: 400 });
-    }
-
-    let rawProducts;
-    try {
-      rawProducts = await getProducts({
-        countryId,
-        platformId,
-        ...(operatorId !== undefined && Number.isFinite(operatorId) ? { operatorId } : {}),
-        limit: 100,
-      });
-    } catch (err: any) {
-      return NextResponse.json({ error: 'Gagal memuat harga Nokos: ' + (err?.message || 'Error') }, { status: 502 });
-    }
-
-    const matched = rawProducts.find(p => Number(p.catalog_product_id) === catalogProductId);
-    if (!matched) {
-      return NextResponse.json({ error: 'Produk Nokos tidak ditemukan atau tidak tersedia' }, { status: 404 });
-    }
-    if (matched.available <= 0) {
-      return NextResponse.json({ error: 'Stok nomor Nokos saat ini kosong' }, { status: 400 });
-    }
-
-    const settings = await getSettings(['nokos_markup_pct', 'nokos_markup_flat']);
-    const markupPct = Number(settings.nokos_markup_pct || '0');
-    const markupFlat = Number(settings.nokos_markup_flat || '0');
-    let calcPrice = Number(matched.price);
-    if (markupPct > 0) calcPrice = Math.ceil(calcPrice * (1 + markupPct / 100));
-    calcPrice += markupFlat;
-
-    module = 'nokos';
-    quantity = 1;
-    serverAmount = calcPrice;
-    meta.nokos_country_id = countryId;
-    meta.nokos_platform_id = platformId;
-    if (operatorId !== undefined) meta.nokos_operator_id = operatorId;
-    meta.smscode_catalog_product_id = matched.catalog_product_id;
-    meta.smscode_max_price = matched.price;
-    meta.nokos_server_locked = true;
+    return NextResponse.json(
+      { error: 'Tidak dapat menemukan server Nokos — layanan Nokos sedang tidak dapat diakses.' },
+      { status: 503 },
+    );
   }
   // 2. PRODUK DATABASE (UUID product_id)
   else if (typeof product_id === 'string' && UUID_REGEX.test(product_id)) {
@@ -188,7 +140,16 @@ export async function POST(req: Request) {
     }
   }
   // 3. SMM LIVE-FETCH (tanpa product_id UUID, pakai SprintPedia service ID di nominal_code)
-  else if (!product_id && nominal_code && typeof product_name === 'string' && product_name.includes('SMM')) {
+  else if (
+    !product_id &&
+    nominal_code &&
+    (
+      module_hint === 'sprintpedia' ||
+      product_category === 'SMM' ||
+      (typeof product_name === 'string' && product_name.includes('SMM')) ||
+      /^\d+$/.test(String(nominal_code).trim())
+    )
+  ) {
     const qty = Math.floor(Number(rawQuantity) || 0);
     if (!Number.isFinite(qty) || qty <= 0) {
       return NextResponse.json({ error: 'Jumlah order SMM tidak valid' }, { status: 400 });
@@ -281,7 +242,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Gagal membuat pesanan: ' + error.message }, { status: 500 });
   }
 
-  // Test mode HANYA untuk owner terverifikasi di DB — member selalu pakai NPay production
+  // Test mode HANYA untuk owner terverifikasi di DB — member selalu pakai KiPay
   let testMode = false;
   if (await isOwnerUser(user.id)) {
     const testSettings = await getSettings(['test_mode']);
@@ -290,43 +251,53 @@ export async function POST(req: Request) {
 
   let qrString: string | null = null;
   let qrImage: string | null = null;
-  let npayExpiresAt: string | null = null;
+  let kipayExpiresAt: string | null = null;
   let totalPayment: number | null = null;
-  let npayError: string | null = null;
+  let uniqueCode: number | null = null;
+  let gatewayMode: string | null = null;
+  let gatewayError: string | null = null;
 
   if (!testMode) {
     try {
-      const npay = await getNPay();
-      const r = await createNPayQris(npay, orderCode, serverAmount);
+      const kipay = await getKiPay();
+      const r = await createKiPayTransaction(kipay, {
+        amount: serverAmount,
+        note: orderCode,
+      });
 
-      if (r.ok && r.txnId && (r.qrString || r.qrImage)) {
-        qrString = r.qrString;
-        qrImage = r.qrImage;
-        npayExpiresAt = r.expiredAt;
-        totalPayment = r.totalPayment;
+      if (r.ok && r.trxId && (r.qrPayload || r.amount)) {
+        qrString = r.qrPayload;
+        qrImage = `/api/orders/qr/${order.id}`;
+        kipayExpiresAt = r.expiresAt;
+        totalPayment = r.amount ?? serverAmount;
+        uniqueCode = r.uniqueCode;
+        gatewayMode = r.mode;
 
         await serviceSupabase.from('orders').update({
-          payment_ref: r.txnId,
-          qris_url: qrString || qrImage,
-          ...(npayExpiresAt ? { expires_at: npayExpiresAt } : {}),
+          payment_ref: r.trxId,
+          qris_url: qrString,
+          ...(kipayExpiresAt ? { expires_at: kipayExpiresAt } : {}),
           meta: {
             ...meta,
-            npay_txn_id: r.txnId,
-            npay_fee: r.fee,
-            npay_total: r.totalPayment,
-            npay_base_amount: r.baseAmount,
-            npay_sumber: r.sumber,
-            npay_qr_image: r.qrImage,
+            kipay_trx_id: r.trxId,
+            kipay_mode: r.mode,
+            kipay_requested_amount: r.requestedAmount ?? serverAmount,
+            kipay_unique_code: r.uniqueCode,
+            kipay_amount: totalPayment,
+            kipay_fee: r.feeAmount,
+            kipay_fee_bearer: r.feeBearer,
+            kipay_cancel_token: r.cancelToken,
+            kipay_qr_payload: qrString,
           },
         }).eq('id', order.id);
       } else {
-        npayError = r.error || 'QR/Transaction ID tidak valid dari NPay';
+        gatewayError = r.error || 'Transaksi QRIS tidak valid dari KiPay';
         await serviceSupabase.from('orders').update({
-          meta: { ...meta, npay_error: npayError },
+          meta: { ...meta, gateway_error: gatewayError },
         }).eq('id', order.id);
       }
     } catch (err: any) {
-      npayError = err?.message || String(err);
+      gatewayError = err?.message || String(err);
     }
   }
 
@@ -338,7 +309,9 @@ export async function POST(req: Request) {
     testMode,
     amount: serverAmount,
     totalPayment,
-    npayError,
-    expiresAt: npayExpiresAt || expiresAt.toISOString(),
+    uniqueCode,
+    gatewayMode,
+    gatewayError,
+    expiresAt: kipayExpiresAt || expiresAt.toISOString(),
   });
 }

@@ -1,13 +1,18 @@
 import { createServiceClient } from '@/lib/supabase/server';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
-import { verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
+import { verifyAndConfirmKiPayOrder } from '@/lib/confirm-order-paid';
+import { getKiPay } from '@/lib/server-config';
+import { cancelKiPayTransaction } from '@/lib/kipay';
 import { NextResponse } from 'next/server';
 
 /**
  * POST /api/orders/cancel
  * Body: { orderId: string, reason?: 'canceled' | 'expired' }
- * Cancel/expire an order — atomically only if payment_status is still 'pending'.
- * Jika reason = 'expired', cek dulu ke NPay agar pembayaran yang baru masuk tidak ikut hangus.
+ *
+ * Cancel/expire an order atomically while pending:
+ * - Cek status KiPay dulu agar order yang baru dibayar tidak terlanjur dibatalkan/expired.
+ * - Jika user membatalkan (`reason !== 'expired'`) dan punya KiPay `cancel_token`,
+ *   batalkan juga transaksi di KiPay.
  */
 export async function POST(req: Request) {
   const auth = await requireUser();
@@ -23,7 +28,7 @@ export async function POST(req: Request) {
 
   const { data: order } = await sb
     .from('orders')
-    .select('id, payment_status, process_status, user_id, provider_ref, meta')
+    .select('id, payment_status, process_status, user_id, payment_ref, provider_ref, meta')
     .eq('id', orderId)
     .single();
 
@@ -48,13 +53,32 @@ export async function POST(req: Request) {
     }, { status: 400 });
   }
 
-  if (reason === 'expired') {
+  // Pastikan belum terlanjur dibayar di KiPay
+  try {
+    const check = await verifyAndConfirmKiPayOrder(order.id);
+    if (check.paid) {
+      return NextResponse.json({ ok: false, paid: true, payment_status: 'paid' }, { status: 409 });
+    }
+  } catch { /* lanjut */ }
+
+  // Jika user membatalkan, kirim cancel ke KiPay menggunakan cancel_token
+  const meta = (order.meta || {}) as Record<string, any>;
+  const trxId = meta.kipay_trx_id || order.payment_ref;
+  const cancelToken = meta.kipay_cancel_token;
+
+  if (reason !== 'expired' && trxId && cancelToken) {
     try {
-      const check = await verifyAndConfirmNPayOrder(order.id);
-      if (check.paid) {
-        return NextResponse.json({ ok: false, paid: true, payment_status: 'paid' }, { status: 409 });
+      const kipay = await getKiPay();
+      if (kipay.apiKey) {
+        const cancelRes = await cancelKiPayTransaction(kipay, String(trxId), String(cancelToken));
+        if (cancelRes.conflict) {
+          const recheck = await verifyAndConfirmKiPayOrder(order.id);
+          if (recheck.paid) {
+            return NextResponse.json({ ok: false, paid: true, payment_status: 'paid' }, { status: 409 });
+          }
+        }
       }
-    } catch { /* lanjut set expired */ }
+    } catch { /* lanjut tandai batal di DB lokal */ }
   }
 
   const nextStatus = reason === 'expired' ? 'expired' : 'canceled';
@@ -81,5 +105,8 @@ export async function POST(req: Request) {
     }, { status: 409 });
   }
 
-  return NextResponse.json({ ok: true, message: nextStatus === 'expired' ? 'Pesanan kedaluwarsa' : 'Pesanan dibatalkan' });
+  return NextResponse.json({
+    ok: true,
+    message: nextStatus === 'expired' ? 'Pesanan kedaluwarsa' : 'Pesanan dibatalkan',
+  });
 }

@@ -1,17 +1,16 @@
 import { createServiceClient } from '@/lib/supabase/server';
-import { getNPay } from '@/lib/server-config';
-import { checkNPayPaid, verifyNPaySignature } from '@/lib/npay';
+import { getKiPay } from '@/lib/server-config';
+import { getKiPayTransaction, parseKiPayTime, verifyKiPayWebhookSignature } from '@/lib/kipay';
 import { confirmOrderPaid } from '@/lib/confirm-order-paid';
 import { NextResponse } from 'next/server';
 
 /**
  * POST /api/payment/webhook
  *
- * Menerima callback NPay saat QRIS dibayar / di-ACC owner.
- * Keamanan berlapis:
- * 1. Cek HMAC signature di x-npay-signature / x-webhook-signature / x-signature.
- * 2. Jika signature tidak ada atau header berbeda, verifikasi langsung status transaksi
- *    ke API NPay menggunakan License Key + Webhook Secret server sebelum menandai paid.
+ * Menerima webhook dari KiPay (event: transaction.paid, transaction.expired, transaction.cancelled).
+ * Keamanan berlapis sesuai dokumentasi KiPay:
+ * 1. Verifikasi header X-Webhook-Signature = HMAC-SHA256(webhookSecret, "{timestamp}.{deliveryId}.{rawBody}").
+ * 2. Selalu baca ulang status transaksi dari server KiPay (GET /transactions/{trx_id}) sebelum memenuhi order.
  */
 export async function POST(req: Request) {
   let rawBody: string;
@@ -21,10 +20,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Gagal membaca body' }, { status: 400 });
   }
 
-  const npay = await getNPay();
-  if (!npay.webhookSecret || !npay.licenseKey) {
-    console.error('[webhook] NPay credentials belum dikonfigurasi');
-    return NextResponse.json({ error: 'Konfigurasi NPay belum lengkap' }, { status: 503 });
+  const kipay = await getKiPay();
+  if (!kipay.apiKey) {
+    console.error('[webhook] KiPay API key belum dikonfigurasi');
+    return NextResponse.json({ error: 'Konfigurasi KiPay belum lengkap' }, { status: 503 });
   }
 
   let payload: any;
@@ -34,57 +33,47 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const event = typeof payload?.event === 'string' ? payload.event.trim().toLowerCase() : '';
-  const d = payload?.data?.transaction || payload?.data || payload?.transaction || payload || {};
-  const txnId = d.id || payload?.id || d.transaction_id || payload?.transaction_id;
-  const amount = d.amount ?? payload?.amount;
-  const payStatus = d.status ?? payload?.status;
-  const paid_at = d.paid_at ?? payload?.paid_at;
-  const sumber_order = d.sumber_order ?? d.sumber ?? payload?.sumber_order ?? payload?.sumber;
+  const headerEvent = req.headers.get('x-webhook-event') || '';
+  const deliveryId = req.headers.get('x-webhook-delivery') || '';
+  const timestamp = req.headers.get('x-webhook-timestamp') || '';
+  const signature = req.headers.get('x-webhook-signature') || '';
 
-  const PAID_WORDS = [
-    'paid', 'settled', 'settlement', 'completed', 'complete',
-    'success', 'succeeded', 'approved', 'confirmed', 'accepted', 'capture', 'lunas',
-  ];
+  const trx = payload?.transaction || payload?.data?.transaction || payload?.data || payload || {};
+  const trxId = trx?.trx_id || payload?.trx_id;
+  const rawEvent = String(headerEvent || payload?.event || '').trim().toLowerCase();
 
-  if (event && !PAID_WORDS.some(w => event === w || event.endsWith(`.${w}`))) {
-    return NextResponse.json({ ok: true, message: `Event '${event}' diterima tapi tidak diproses` });
+  if (!trxId) {
+    return NextResponse.json({ error: 'trx_id wajib' }, { status: 400 });
   }
 
-  const payNorm = typeof payStatus === 'string' ? payStatus.trim().toLowerCase() : '';
-  if (!event && payNorm && !PAID_WORDS.includes(payNorm)) {
-    return NextResponse.json({ ok: true, message: `Status '${payStatus}' diterima tapi tidak diproses` });
-  }
-
-  if (!txnId) {
-    return NextResponse.json({ error: 'Transaction ID (id) wajib' }, { status: 400 });
-  }
-
-  const signature =
-    req.headers.get('x-npay-signature') ||
-    req.headers.get('x-webhook-signature') ||
-    req.headers.get('x-signature') ||
-    '';
-
-  const hasValidSignature = Boolean(signature && verifyNPaySignature(rawBody, signature, npay.webhookSecret));
-
-  // Jika signature tidak ada/tidak cocok, wajib verifikasi langsung ke server NPay
-  if (!hasValidSignature) {
-    const live = await checkNPayPaid(npay, String(txnId));
-    if (!live.paid) {
-      console.error('[webhook] Signature invalid & API NPay belum paid:', { txnId, npayStatus: live.status });
-      return NextResponse.json({ error: 'Signature tidak valid' }, { status: 401 });
+  if (kipay.webhookSecret && signature) {
+    const valid = verifyKiPayWebhookSignature({
+      rawBody,
+      secret: kipay.webhookSecret,
+      timestamp,
+      deliveryId,
+      signature,
+    });
+    if (!valid) {
+      console.error('[webhook] Signature KiPay tidak valid:', { trxId, deliveryId });
+      return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     }
+  }
+
+  // Sesuai dokumentasi KiPay: verifikasi status langsung ke API KiPay sebelum mengubah/memenuhi order
+  const live = await getKiPayTransaction(kipay, String(trxId));
+  if (!live.ok) {
+    console.error('[webhook] Gagal verifikasi transaksi KiPay:', { trxId, error: live.error });
+    return NextResponse.json({ error: 'Verifikasi status KiPay gagal' }, { status: signature ? 502 : 401 });
   }
 
   const sb = createServiceClient();
 
   let order: any = null;
-
   const { data: byRef } = await sb
     .from('orders')
     .select('id, order_code, amount, payment_status, module, meta')
-    .eq('payment_ref', String(txnId))
+    .eq('payment_ref', String(trxId))
     .maybeSingle();
 
   if (byRef) {
@@ -93,40 +82,70 @@ export async function POST(req: Request) {
     const { data: byMeta } = await sb
       .from('orders')
       .select('id, order_code, amount, payment_status, module, meta')
-      .contains('meta', { npay_txn_id: String(txnId) })
+      .contains('meta', { kipay_trx_id: String(trxId) })
       .maybeSingle();
 
-    order = byMeta;
-  }
-
-  if (!order && typeof sumber_order === 'string') {
-    const orderCode = sumber_order.replace(/^dayamart-/, '');
-    if (orderCode) {
-      const { data: bySumber } = await sb
+    if (byMeta) {
+      order = byMeta;
+    } else if (typeof live.note === 'string' && live.note.trim()) {
+      const { data: byNote } = await sb
         .from('orders')
         .select('id, order_code, amount, payment_status, module, meta')
-        .eq('order_code', orderCode)
+        .eq('order_code', live.note.trim())
         .maybeSingle();
-      order = bySumber;
+      order = byNote;
     }
   }
 
   if (!order) {
-    console.error('[webhook] Order tidak ditemukan untuk txn:', txnId);
+    console.error('[webhook] Order tidak ditemukan untuk trx_id:', trxId);
     return NextResponse.json({ error: 'Order tidak ditemukan' }, { status: 404 });
   }
 
-  if (order.meta?.npay_txn_id && String(order.meta.npay_txn_id) !== String(txnId)) {
-    console.error('[webhook] NPay txnId mismatch:', { expected: order.meta.npay_txn_id, got: txnId });
-    return NextResponse.json({ error: 'Transaction ID tidak sesuai' }, { status: 409 });
+  if (order.meta?.kipay_trx_id && String(order.meta.kipay_trx_id) !== String(trxId)) {
+    return NextResponse.json({ error: 'trx_id tidak sesuai' }, { status: 409 });
   }
 
-  if (amount !== undefined && amount !== null) {
-    const paidAmt = Number(amount);
-    if (Number.isFinite(paidAmt) && paidAmt > 0 && paidAmt + 100 < Number(order.amount)) {
-      console.error('[webhook] Nominal mismatch:', { paidAmt, expected: order.amount, orderId: order.id });
-      return NextResponse.json({ error: 'Nominal pembayaran tidak sesuai' }, { status: 400 });
+  // Tangani status expired / cancelled dari server KiPay
+  if (live.status === 'expired' || (!live.paid && rawEvent === 'transaction.expired')) {
+    if (order.payment_status === 'pending') {
+      await sb
+        .from('orders')
+        .update({
+          payment_status: 'expired',
+          process_status: 'expired',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', order.id)
+        .eq('payment_status', 'pending');
     }
+    return NextResponse.json({ ok: true, message: 'Status transaksi expired dicatat' });
+  }
+
+  if (live.status === 'cancelled' || live.status === 'canceled' || (!live.paid && (rawEvent === 'transaction.cancelled' || rawEvent === 'transaction.canceled'))) {
+    if (order.payment_status === 'pending') {
+      await sb
+        .from('orders')
+        .update({
+          payment_status: 'canceled',
+          process_status: 'canceled',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', order.id)
+        .eq('payment_status', 'pending');
+    }
+    return NextResponse.json({ ok: true, message: 'Status transaksi cancelled dicatat' });
+  }
+
+  if (!live.paid) {
+    return NextResponse.json({ ok: true, message: `Status KiPay saat ini '${live.status}', menunggu paid` });
+  }
+
+  const expectedAmount = order.meta?.kipay_amount ? Number(order.meta.kipay_amount) : Number(order.amount);
+  const paidAmt = live.amount ?? live.requestedAmount;
+  if (paidAmt !== null && Number.isFinite(paidAmt) && paidAmt > 0 && paidAmt + 1 < expectedAmount) {
+    console.error('[webhook] Nominal KiPay mismatch:', { paidAmt, expectedAmount, orderId: order.id });
+    return NextResponse.json({ error: 'Nominal pembayaran tidak sesuai' }, { status: 400 });
   }
 
   if (order.payment_status === 'paid') {
@@ -138,12 +157,14 @@ export async function POST(req: Request) {
   }
 
   const res = await confirmOrderPaid(order.id, {
-    paidAt: paid_at,
+    paidAt: live.matchedAt || parseKiPayTime(trx?.matched_at),
+    paymentMethod: live.provider ? `qris_${live.provider}` : 'qris',
     allowExpired: true,
   });
+
   if (!res.ok) {
     return NextResponse.json({ error: res.error || 'Gagal konfirmasi pembayaran' }, { status: 500 });
   }
 
-  return NextResponse.json({ ok: true, message: 'Pembayaran dikonfirmasi' });
+  return NextResponse.json({ ok: true, message: 'Pembayaran KiPay dikonfirmasi' });
 }

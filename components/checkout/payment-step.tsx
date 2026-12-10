@@ -67,6 +67,7 @@ export default function PaymentStep({
   const [qrError, setQrError] = useState<string | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrImgFailed, setQrImgFailed] = useState(false);
 
   // Refs untuk mencegah race condition antara cancel, polling, dan onSuccess
   const statusRef = useRef(status);
@@ -96,6 +97,7 @@ export default function PaymentStep({
     setFetchedTotal(null);
     setQrError(null);
     setQrDataUrl(null);
+    setQrImgFailed(false);
     if (expiresAt) {
       const diff = Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000);
       setTimeLeft(Math.max(0, diff));
@@ -133,8 +135,8 @@ export default function PaymentStep({
           setQrLoading(false);
           return;
         }
-        if (data.npayError) {
-          setQrError(data.npayError);
+        if (data.gatewayError) {
+          setQrError(data.gatewayError);
           setQrLoading(false);
           return;
         }
@@ -156,7 +158,7 @@ export default function PaymentStep({
 
   const displayAmount = totalPayment || fetchedTotal || amount;
 
-  // Auto-expire handler — cek dulu ke NPay sebelum menandai expired
+  // Auto-expire handler — cek dulu ke KiPay sebelum menandai expired
   const handleAutoExpire = useCallback(async () => {
     if (!orderId || cancelingRef.current || terminalRef.current) return;
     pollAbortRef.current?.abort();
@@ -305,8 +307,8 @@ export default function PaymentStep({
         } else {
           const detail = data.error
             ? ` (${data.error})`
-            : data.npayStatus
-              ? ` (Status NPay: ${data.npayStatus})`
+            : data.gatewayStatus
+              ? ` (Status KiPay: ${data.gatewayStatus})`
               : '';
           setVerifyMsg(`Pembayaran belum terdeteksi${detail}. Jika baru saja dibayar, tunggu beberapa detik lalu coba lagi.`);
         }
@@ -392,13 +394,13 @@ export default function PaymentStep({
 
   // Download QR handler
   const handleDownloadQR = useCallback(() => {
-    const src = qrDataUrl || effectiveQrImage || (qrisUrlIsImage ? qrisUrl : null);
+    const src = (!qrImgFailed ? effectiveQrImage : null) || qrDataUrl || (qrisUrlIsImage ? qrisUrl : null);
     if (!src) return;
     const a = document.createElement('a');
     a.href = src;
     a.download = `QRIS-${orderId || 'payment'}.png`;
     a.click();
-  }, [qrDataUrl, effectiveQrImage, qrisUrl, qrisUrlIsImage, orderId]);
+  }, [qrImgFailed, effectiveQrImage, qrDataUrl, qrisUrl, qrisUrlIsImage, orderId]);
 
   const minutes = Math.floor(timeLeft / 60);
   const seconds = timeLeft % 60;
@@ -432,7 +434,7 @@ export default function PaymentStep({
           terminalRef.current = false;
           setStatus('success');
         } else {
-          setVerifyMsg(data.error || (data.npayStatus ? `Status NPay: ${data.npayStatus}` : 'Pembayaran belum terdeteksi di NPay.'));
+          setVerifyMsg(data.error || (data.gatewayStatus ? `Status KiPay: ${data.gatewayStatus}` : 'Pembayaran belum terdeteksi di KiPay.'));
         }
       } catch {
         setVerifyMsg('Terjadi kesalahan jaringan. Coba lagi.');
@@ -460,7 +462,7 @@ export default function PaymentStep({
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 transition-all disabled:opacity-50"
             >
               {verifying ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-              {verifying ? 'Memeriksa NPay...' : 'Sudah Bayar / ACC? Cek Ulang'}
+              {verifying ? 'Memeriksa KiPay...' : 'Sudah Bayar / ACC? Cek Ulang'}
             </button>
             {verifyMsg && (
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -498,7 +500,7 @@ export default function PaymentStep({
           <FlaskConical size={20} className="text-amber-600 shrink-0" />
           <div>
             <p className="text-sm font-semibold text-amber-800">Mode Uji Aktif</p>
-            <p className="text-xs text-amber-700">Pembayaran tidak memanggil NPay. Gunakan tombol simulasi di bawah.</p>
+            <p className="text-xs text-amber-700">Pembayaran tidak memanggil KiPay. Gunakan tombol simulasi di bawah.</p>
           </div>
         </div>
       )}
@@ -514,10 +516,15 @@ export default function PaymentStep({
         </div>
 
         <div className="bg-white p-4 rounded-lg border-2 border-primary-container/20 shadow-inner mb-6">
-          {qrDataUrl ? (
+          {effectiveQrImage && !qrImgFailed ? (
+            <img
+              src={effectiveQrImage}
+              alt="QRIS"
+              className="w-64 h-64 object-contain"
+              onError={() => setQrImgFailed(true)}
+            />
+          ) : qrDataUrl ? (
             <img src={qrDataUrl} alt="QRIS" className="w-64 h-64 object-contain" />
-          ) : effectiveQrImage ? (
-            <img src={effectiveQrImage} alt="QRIS" className="w-64 h-64 object-contain" />
           ) : qrisUrlIsImage ? (
             <img src={qrisUrl!} alt="QRIS" className="w-64 h-64 object-contain" />
           ) : testMode ? (
@@ -551,6 +558,11 @@ export default function PaymentStep({
         <div className="text-center w-full mb-6">
           <p className="text-xs text-on-surface-variant mb-1">Total Pembayaran</p>
           <p className="text-3xl font-bold text-primary font-[family-name:var(--font-heading)]">{formatRupiah(displayAmount)}</p>
+          {displayAmount > amount && (
+            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-full inline-block px-3 py-0.5 mt-1.5 font-medium">
+              Termasuk kode unik +{formatRupiah(displayAmount - amount)} (bayar sesuai nominal tepat)
+            </p>
+          )}
           <p className="text-xs text-on-surface-variant mt-1">{productName}</p>
         </div>
 

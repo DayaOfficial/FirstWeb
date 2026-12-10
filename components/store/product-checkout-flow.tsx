@@ -312,6 +312,8 @@ export default function ProductCheckoutFlow({
           qrImage={state.qrImage}
           testMode={state.testMode}
           amount={state.nominal?.price_sell || state.nominal?.price || 0}
+          totalPayment={state.totalPayment ?? undefined}
+          expiresAt={state.expiresAt ?? undefined}
           productName={state.nominal?.name || category}
         />
       )}

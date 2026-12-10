@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Menu, X, Home, Gamepad2, Crown, Smartphone, Zap,
-  ShieldCheck, Share2, Wallet, HelpCircle,
+  ShieldCheck, Share2, Wallet, HelpCircle, Wrench,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/brand/Logo';
@@ -26,7 +26,17 @@ const STORE_NAV = [
 
 export default function StoreLayout({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [maintenanceBanner, setMaintenanceBanner] = useState(false);
   const pathname = usePathname();
+
+  useEffect(() => {
+    fetch('/api/store/contact')
+      .then(r => (r.ok ? r.json() : {}))
+      .then((d: { maintenance_mode?: boolean }) => {
+        setMaintenanceBanner(Boolean(d?.maintenance_mode));
+      })
+      .catch(() => {});
+  }, []);
 
   return (
     <div className="flex min-h-screen">
@@ -119,6 +129,20 @@ export default function StoreLayout({ children }: { children: React.ReactNode })
         </header>
 
         <main className="flex-1 p-4 md:p-6 lg:p-10 max-w-[1280px] mx-auto w-full">
+          {maintenanceBanner && (
+            <div className="mb-5 rounded-xl bg-error/10 border border-error/25 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+              <span className="flex items-center gap-2 font-semibold text-error">
+                <Wrench size={14} className="shrink-0" />
+                Mode Maintenance AKTIF — Website terkunci untuk publik &amp; member (hanya Owner Anda yang dapat mengakses).
+              </span>
+              <Link
+                href="/panel/x7k9m2-daya-owner/pengaturan"
+                className="shrink-0 font-bold text-primary hover:underline"
+              >
+                Kelola
+              </Link>
+            </div>
+          )}
           {children}
         </main>
         <Footer />

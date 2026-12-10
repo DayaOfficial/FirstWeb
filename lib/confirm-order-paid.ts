@@ -1,6 +1,6 @@
 import { createServiceClient } from '@/lib/supabase/server';
-import { getNPay } from '@/lib/server-config';
-import { checkNPayPaid } from '@/lib/npay';
+import { getKiPay } from '@/lib/server-config';
+import { getKiPayTransaction } from '@/lib/kipay';
 import { processSmm, type ProcessSmmResult } from '@/lib/process-smm';
 import { processDigiflazz } from '@/lib/process-digiflazz';
 
@@ -127,15 +127,16 @@ export async function confirmOrderPaid(
 }
 
 /**
- * Queries NPay transaction status for an order and marks it paid if confirmed.
+ * Verifies KiPay transaction status server-to-server, syncs terminal status (`expired`/`canceled`),
+ * and marks order `paid` + fulfills once when KiPay reports `paid`.
  */
-export async function verifyAndConfirmNPayOrder(
+export async function verifyAndConfirmKiPayOrder(
   orderId: string,
   opts?: { allowExpired?: boolean },
 ): Promise<{
   paid: boolean;
   payment_status: string;
-  npayStatus?: string | null;
+  gatewayStatus?: string | null;
   error?: string;
 }> {
   const sb = createServiceClient();
@@ -151,7 +152,7 @@ export async function verifyAndConfirmNPayOrder(
   }
 
   if (order.payment_status === 'paid') {
-    return { paid: true, payment_status: 'paid' };
+    return { paid: true, payment_status: 'paid', gatewayStatus: 'paid' };
   }
 
   const eligible =
@@ -162,71 +163,111 @@ export async function verifyAndConfirmNPayOrder(
     return { paid: false, payment_status: order.payment_status };
   }
 
-  const npay = await getNPay();
-  if (!npay.licenseKey || !npay.webhookSecret) {
+  const kipay = await getKiPay();
+  if (!kipay.apiKey) {
     return {
       paid: false,
       payment_status: order.payment_status,
-      error: 'Konfigurasi NPay belum lengkap',
+      error: 'Konfigurasi API Key KiPay belum lengkap',
     };
   }
 
   const meta = (order.meta || {}) as Record<string, any>;
-  const txnId = meta.npay_txn_id || order.payment_ref;
+  const trxId = meta.kipay_trx_id || order.payment_ref;
 
-  if (!txnId) {
+  if (!trxId) {
     return {
       paid: false,
       payment_status: order.payment_status,
-      error: 'ID transaksi NPay belum tersedia pada order ini',
+      error: 'ID transaksi KiPay (trx_id) belum tersedia pada order ini',
     };
   }
 
-  const r = await checkNPayPaid(npay, String(txnId));
-  if (!r.paid) {
+  const r = await getKiPayTransaction(kipay, String(trxId));
+  if (!r.ok) {
     return {
       paid: false,
       payment_status: order.payment_status,
-      npayStatus: r.status,
+      gatewayStatus: r.status,
       error: r.error,
     };
   }
 
-  if (meta.npay_txn_id && r.txnId && String(r.txnId) !== String(meta.npay_txn_id)) {
-    console.error('[verifyNPay] txnId mismatch:', { expected: meta.npay_txn_id, got: r.txnId });
-    return { paid: false, payment_status: order.payment_status, error: 'Transaction ID NPay tidak cocok' };
-  }
-
-  const paidAmt = r.amount ?? r.baseAmount;
-  if (paidAmt !== null && Number.isFinite(paidAmt) && paidAmt > 0 && paidAmt + 100 < Number(order.amount)) {
-    console.error('[verifyNPay] nominal mismatch:', { paidAmt, expected: order.amount });
-    return { paid: false, payment_status: order.payment_status, error: 'Nominal pembayaran NPay kurang dari tagihan' };
-  }
-
-  if (String(txnId) !== String(order.order_code)) {
-    const { data: claimedElsewhere } = await sb
+  // Sinkronkan status terminal KiPay (`expired` / `cancelled`) bila order masih `pending`
+  if (r.status === 'expired' && order.payment_status === 'pending') {
+    await sb
       .from('orders')
-      .select('id')
-      .eq('payment_ref', String(txnId))
-      .eq('payment_status', 'paid')
-      .neq('id', order.id)
-      .limit(1)
-      .maybeSingle();
+      .update({
+        payment_status: 'expired',
+        process_status: 'expired',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', order.id)
+      .eq('payment_status', 'pending');
+    return { paid: false, payment_status: 'expired', gatewayStatus: 'expired' };
+  }
 
-    if (claimedElsewhere) {
-      console.error('[verifyNPay] txnId sudah dipakai order lain:', claimedElsewhere.id);
-      return { paid: false, payment_status: order.payment_status, error: 'ID transaksi sudah diklaim order lain' };
+  if (r.status === 'cancelled' || r.status === 'canceled') {
+    if (order.payment_status === 'pending') {
+      await sb
+        .from('orders')
+        .update({
+          payment_status: 'canceled',
+          process_status: 'canceled',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', order.id)
+        .eq('payment_status', 'pending');
     }
+    return { paid: false, payment_status: 'canceled', gatewayStatus: r.status };
+  }
+
+  if (!r.paid) {
+    return {
+      paid: false,
+      payment_status: order.payment_status,
+      gatewayStatus: r.status,
+    };
+  }
+
+  if (meta.kipay_trx_id && r.trxId && String(r.trxId) !== String(meta.kipay_trx_id)) {
+    console.error('[verifyKiPay] trxId mismatch:', { expected: meta.kipay_trx_id, got: r.trxId });
+    return { paid: false, payment_status: order.payment_status, error: 'trx_id KiPay tidak cocok' };
+  }
+
+  // KiPay amount = requested_amount + unique_code
+  const expectedAmount = meta.kipay_amount ? Number(meta.kipay_amount) : Number(order.amount);
+  const paidAmt = r.amount ?? r.requestedAmount;
+  if (paidAmt !== null && Number.isFinite(paidAmt) && paidAmt > 0 && paidAmt + 1 < expectedAmount) {
+    console.error('[verifyKiPay] nominal mismatch:', { paidAmt, expectedAmount });
+    return { paid: false, payment_status: order.payment_status, error: 'Nominal pembayaran KiPay kurang dari tagihan' };
+  }
+
+  // Cegah klaim silang antar order
+  const { data: claimedElsewhere } = await sb
+    .from('orders')
+    .select('id')
+    .eq('payment_ref', String(trxId))
+    .eq('payment_status', 'paid')
+    .neq('id', order.id)
+    .limit(1)
+    .maybeSingle();
+
+  if (claimedElsewhere) {
+    console.error('[verifyKiPay] trxId sudah dipakai order lain:', claimedElsewhere.id);
+    return { paid: false, payment_status: order.payment_status, error: 'ID transaksi sudah diklaim order lain' };
   }
 
   const confirmRes = await confirmOrderPaid(order.id, {
-    paidAt: r.paidAt ?? undefined,
+    paidAt: r.matchedAt ?? undefined,
+    paymentMethod: r.provider ? `qris_${r.provider}` : 'qris',
     allowExpired: opts?.allowExpired,
   });
 
   return {
     paid: confirmRes.ok && confirmRes.status === 'paid',
     payment_status: confirmRes.status || order.payment_status,
+    gatewayStatus: r.status,
     error: confirmRes.error,
   };
 }

@@ -1,6 +1,6 @@
 import { createServiceClient } from '@/lib/supabase/server';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
-import { verifyAndConfirmNPayOrder } from '@/lib/confirm-order-paid';
+import { verifyAndConfirmKiPayOrder } from '@/lib/confirm-order-paid';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -8,9 +8,9 @@ export const dynamic = 'force-dynamic';
 /**
  * GET /api/orders/verify?orderId=...&manual=1
  *
- * Verifikasi pembayaran melalui NPay Transaction Status API.
+ * Verifikasi pembayaran melalui KiPay Transaction API.
  * Saat dipanggil manual (klik "Verifikasi Pembayaran"), izinkan juga konfirmasi
- * order yang terlanjur expired jika NPay melaporkan sudah dibayar/ACC.
+ * order yang terlanjur expired jika KiPay melaporkan sudah paid.
  */
 export async function GET(req: NextRequest) {
   const auth = await requireUser();
@@ -39,14 +39,14 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const result = await verifyAndConfirmNPayOrder(order.id, { allowExpired });
+    const result = await verifyAndConfirmKiPayOrder(order.id, { allowExpired });
     return NextResponse.json(result);
   } catch (err: any) {
-    console.error('[verify] NPay error:', err?.message || err);
+    console.error('[verify] KiPay error:', err?.message || err);
     return NextResponse.json({
       paid: false,
       payment_status: order.payment_status,
-      error: err?.message || 'Gagal memeriksa status NPay',
+      error: err?.message || 'Gagal memeriksa status KiPay',
     });
   }
 }

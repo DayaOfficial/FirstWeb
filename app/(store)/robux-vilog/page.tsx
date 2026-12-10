@@ -175,7 +175,15 @@ export default function RobuxVilogPage() {
                 setStep('confirm');
                 return;
               }
-              go({ orderId: data.orderId, qrisUrl: data.qrisUrl || null, qrString: data.qrString || null, qrImage: data.qrImage || null, testMode: data.testMode || false });
+              go({
+                orderId: data.orderId,
+                qrisUrl: data.qrisUrl || null,
+                qrString: data.qrString || null,
+                qrImage: data.qrImage || null,
+                totalPayment: data.totalPayment ?? null,
+                expiresAt: data.expiresAt ?? null,
+                testMode: data.testMode || false,
+              });
             } catch {
               alert('Gagal: Kesalahan jaringan');
               setStep('confirm');
@@ -195,6 +203,8 @@ export default function RobuxVilogPage() {
           qrImage={state.qrImage}
           testMode={state.testMode}
           amount={price}
+          totalPayment={state.totalPayment ?? undefined}
+          expiresAt={state.expiresAt ?? undefined}
           productName={`Robux Vilog — ${selected?.name}`}
         />
       )}
