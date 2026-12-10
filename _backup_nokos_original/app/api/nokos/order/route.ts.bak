@@ -47,8 +47,8 @@ export async function POST(req: Request) {
 
   const currentMeta = (order.meta || {}) as Record<string, any>;
 
-  if (order.payment_method !== 'test_mode' && !order.payment_ref && !currentMeta.npay_txn_id) {
-    return NextResponse.json({ error: 'Referensi pembayaran NPay tidak valid' }, { status: 400 });
+  if (order.payment_method !== 'test_mode' && !order.payment_ref && !currentMeta.kipay_trx_id) {
+    return NextResponse.json({ error: 'Referensi pembayaran KiPay tidak valid' }, { status: 400 });
   }
 
   // Sudah punya SMSCode order → return data yang ada
