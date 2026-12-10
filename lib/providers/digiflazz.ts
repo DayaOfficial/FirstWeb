@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getDigiflazz, fetchJson, getServerOutboundIp, type DigiflazzFetchMeta } from '@/lib/server-config';
+import { getDigiflazz, fetchJson, getServerOutboundIp, getProxyOutboundIp, type DigiflazzFetchMeta } from '@/lib/server-config';
 
 const BASE = 'https://api.digiflazz.com/v1';
 
@@ -137,7 +137,9 @@ export async function fetchDigiflazzBalance(
             keyLabel: entry.label,
             triedKeys,
             rc: rc || '00',
-            outboundIp: await outboundIpPromise,
+            outboundIp: opts?.includeOutboundIp
+              ? (lastMeta?.via === 'proxy' ? await getProxyOutboundIp(2000) : await outboundIpPromise)
+              : null,
             transport: lastMeta,
             raw: json,
           };
@@ -157,10 +159,12 @@ export async function fetchDigiflazzBalance(
     }
   }
 
-  const outboundIp = await outboundIpPromise;
   const effectiveMeta: DigiflazzFetchMeta | undefined = lastMeta
     ? { ...lastMeta, ...(firstProxyError ? { proxyError: firstProxyError } : {}) }
     : undefined;
+  const outboundIp = opts?.includeOutboundIp
+    ? (effectiveMeta?.via === 'proxy' ? await getProxyOutboundIp(2000) : await outboundIpPromise)
+    : null;
 
   const transportDesc = effectiveMeta
     ? effectiveMeta.via === 'proxy'
@@ -171,8 +175,12 @@ export async function fetchDigiflazzBalance(
     : 'Status proxy tidak diketahui.';
 
   const ipNote = outboundIp
-    ? `IP keluar hosting ini: ${outboundIp}.`
-    : 'IP keluar hosting tidak terdeteksi.';
+    ? (effectiveMeta?.via === 'proxy'
+      ? `IP keluar proxy: ${outboundIp}.`
+      : `IP keluar hosting ini: ${outboundIp}.`)
+    : (effectiveMeta?.via === 'proxy'
+      ? 'IP keluar mengikuti server proxy.'
+      : 'IP keluar hosting tidak terdeteksi.');
 
   const isSigErr = isDigiflazzKeyError(lastRc, lastError) && (lastRc === '41' || lastError.toLowerCase().includes('signature'));
   const isIpErr = lastRc === '45' || lastError.toLowerCase().includes('ip tidak');

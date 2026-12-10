@@ -40,7 +40,7 @@ const PROVIDERS: ProviderDef[] = [
       { key: 'username', label: 'Username API', type: 'text', placeholder: 'Masukkan username API Digiflazz', helper: 'Username API dari Dashboard Digiflazz → Atur Koneksi → API (bukan email / nama toko)' },
       { key: 'apiKey', label: 'API Key (Development)', type: 'password', placeholder: 'dev-xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Opsional: untuk mode testing / cadangan' },
       { key: 'prodKey', label: 'API Key (Production)', type: 'password', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx', helper: 'Kunci utama Digiflazz untuk cek saldo, sync produk & transaksi live' },
-      { key: 'proxyUrl', label: 'Proxy URL (Opsional)', type: 'text', placeholder: 'http://ip-hosting:45530', helper: 'Kosongkan untuk pakai ENV server, atau isi "off" jika ingin bypass proxy' },
+      { key: 'proxyUrl', label: 'Proxy URL (Opsional)', type: 'text', placeholder: 'https://domainanda.com/proxy.php', helper: 'Isi URL proxy (mis. PHP cPanel / Node VPS), kosongkan untuk ENV server, atau "off" untuk bypass' },
       { key: 'proxySecret', label: 'Proxy Secret (Opsional)', type: 'password', placeholder: 'Bearer secret proxy', helper: 'Kosongkan untuk pakai ENV DIGIFLAZZ_PROXY_SECRET' },
       { key: 'nomorTujuan', label: 'Nomor Tujuan (Testing)', type: 'text', placeholder: '08xxxxxxxxxx', helper: 'Nomor HP untuk testing transaksi' },
       { key: 'kodeProduk', label: 'Kode Produk (Testing)', type: 'text', placeholder: 'xld10', helper: 'Kode SKU produk untuk testing' },

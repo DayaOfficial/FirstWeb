@@ -152,6 +152,13 @@ function normalizeProxyUrl(raw?: string | null): string {
   return `http://${trimmed}`;
 }
 
+export function resolveProxyEndpoint(proxyUrl: string): string {
+  if (/\.php(\?.*)?$/i.test(proxyUrl) || /\/proxy$/i.test(proxyUrl)) {
+    return proxyUrl;
+  }
+  return `${proxyUrl}/proxy`;
+}
+
 export async function getDigiflazzProxy() {
   const m = await getSettings(['digiflazz_proxy_url', 'digiflazz_proxy_secret']);
   const dbRaw = (m.digiflazz_proxy_url || '').trim();
@@ -172,6 +179,30 @@ export async function getServerOutboundIp(timeoutMs = 2000): Promise<string | nu
     if (!res.ok) return null;
     const data = (await res.json()) as { ip?: string };
     return data?.ip ? String(data.ip).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getProxyOutboundIp(timeoutMs = 2000): Promise<string | null> {
+  try {
+    const { proxyUrl, proxySecret } = await getDigiflazzProxy();
+    if (!proxyUrl) return null;
+    const endpoint = resolveProxyEndpoint(proxyUrl);
+    const sep = endpoint.includes('?') ? '&' : '?';
+    const headers: Record<string, string> = {};
+    if (proxySecret) {
+      headers['Authorization'] = `Bearer ${proxySecret}`;
+      headers['X-Proxy-Secret'] = proxySecret;
+    }
+    const res = await fetch(`${endpoint}${sep}check_ip=1`, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { outbound_ip?: string };
+    return data?.outbound_ip ? String(data.outbound_ip).trim() : null;
   } catch {
     return null;
   }
@@ -227,11 +258,13 @@ export async function fetchJson(
     };
     if (proxySecret) {
       proxyHeaders['Authorization'] = `Bearer ${proxySecret}`;
+      proxyHeaders['X-Proxy-Secret'] = proxySecret;
     }
 
+    const proxyEndpoint = resolveProxyEndpoint(proxyUrl);
     const halfTimeout = Math.max(2500, Math.min(timeoutMs, 4500));
     try {
-      const res = await fetch(`${proxyUrl}/proxy`, {
+      const res = await fetch(proxyEndpoint, {
         method: 'POST',
         headers: proxyHeaders,
         body: JSON.stringify({ url, data: body }),

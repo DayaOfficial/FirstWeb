@@ -29,22 +29,24 @@ function httpsPost(url, data) {
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Proxy-Secret');
 
   if (req.method === 'OPTIONS') { res.writeHead(200); return res.end(); }
 
-  if (req.method === 'GET' && req.url === '/') {
+  if (req.method === 'GET' && (req.url === '/' || req.url.endsWith('/'))) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, service: 'digiflazz-proxy', time: new Date().toISOString() }));
   }
 
-  if (req.method !== 'POST' || !req.url.startsWith('/proxy')) {
+  if (req.method !== 'POST' || (!req.url.includes('/proxy') && req.url !== '/')) {
     res.writeHead(404, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Not found' }));
   }
 
   const auth = req.headers['authorization'];
-  if (SECRET && auth !== 'Bearer ' + SECRET) {
+  const headerSecret = req.headers['x-proxy-secret'];
+  const validAuth = auth === 'Bearer ' + SECRET || headerSecret === SECRET;
+  if (SECRET && !validAuth) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Unauthorized' }));
   }
