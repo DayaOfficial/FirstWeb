@@ -7,10 +7,11 @@ import {
   ChevronRight, ShieldCheck, Package, Copy, Search,
   CheckCircle2, Loader2, RefreshCw, XCircle, Phone, KeyRound, Signal, Repeat2,
 } from 'lucide-react';
-import { formatRupiah } from '@/lib/utils';
+import { formatRupiah, MIN_TRANSACTION_AMOUNT, MIN_TRANSACTION_ERROR } from '@/lib/utils';
 import { getServiceLogoUrl, stringToColor } from '@/lib/service-logos';
 import PaymentStep from '@/components/checkout/payment-step';
 import NokosSupportNotice from '@/components/nokos/nokos-support-notice';
+import MinTransactionNotice from '@/components/checkout/min-transaction-notice';
 
 export default function NokosPageWrapper() {
   return (
@@ -309,6 +310,10 @@ function NokosPage() {
   /* ── Buy → create QRIS ── */
   const handleBuy = async (product: CatalogProduct) => {
     if (!selectedService || !selectedCountry || ordering) return;
+    if (product.sell_price < MIN_TRANSACTION_AMOUNT) {
+      alert(MIN_TRANSACTION_ERROR);
+      return;
+    }
     setSelectedProduct(product);
     setOrdering(true);
 
@@ -780,6 +785,8 @@ function NokosPage() {
         <p className="text-xs text-on-surface-variant mt-1">Nomor virtual untuk verifikasi OTP otomatis</p>
       </div>
 
+      <MinTransactionNotice />
+
       {/* ── SERVICE ── */}
       <section>
         <div className="flex items-center gap-3 mb-3">
@@ -894,7 +901,9 @@ function NokosPage() {
             </div>
           ) : (
             <div className="space-y-1.5">
-              {products.map(p => (
+              {products.map(p => {
+                const isBelowMin = p.sell_price < MIN_TRANSACTION_AMOUNT;
+                return (
                 <div key={p.id}
                   className="flex items-center justify-between bg-surface-container-lowest border border-outline-variant/30 rounded-xl px-4 py-2.5 hover:border-primary/40 transition-all group">
                   <div className="min-w-0 flex-1">
@@ -902,18 +911,20 @@ function NokosPage() {
                     <div className="flex items-center gap-3 mt-0.5">
                       {p.operator_name && <span className="text-[10px] text-on-surface-variant">{p.operator_name}</span>}
                       <span className="text-[10px] text-accent-green font-semibold">Stok: {p.available}</span>
+                      {isBelowMin && <span className="text-[10px] text-error font-semibold">Min. Rp 1.000</span>}
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0 ml-3">
                     <span className="text-sm font-bold text-primary">{formatRupiah(p.sell_price)}</span>
-                    <button onClick={() => handleBuy(p)} disabled={ordering}
-                      className="px-4 py-1.5 rounded-full gradient-primary text-white text-xs font-semibold hover:opacity-90 transition-all disabled:opacity-50 flex items-center gap-1.5">
+                    <button onClick={() => handleBuy(p)} disabled={ordering || isBelowMin}
+                      className="px-4 py-1.5 rounded-full gradient-primary text-white text-xs font-semibold hover:opacity-90 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
                       {ordering && selectedProduct?.id === p.id ? <Loader2 size={12} className="animate-spin" /> : <Package size={12} />}
                       Beli
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

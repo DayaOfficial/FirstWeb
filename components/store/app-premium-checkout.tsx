@@ -4,7 +4,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useCheckout } from '@/hooks/use-checkout';
 import ConfirmationStep from '@/components/checkout/confirmation-step';
 import PaymentStep from '@/components/checkout/payment-step';
-import { formatRupiah } from '@/lib/utils';
+import { formatRupiah, MIN_TRANSACTION_AMOUNT, MIN_TRANSACTION_ERROR } from '@/lib/utils';
+import MinTransactionNotice from '@/components/checkout/min-transaction-notice';
 import { ChevronRight, Crown, Package, Copy, CheckCircle2, MessageCircle, ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -195,6 +196,8 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
         <Crown size={28} /> App Premium
       </h1>
 
+      <MinTransactionNotice />
+
       {/* Step 1: Pilih Aplikasi */}
       {step === 'app' && (
         <section className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-6 shadow-soft">
@@ -278,27 +281,33 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-3 mb-4">
-              {selectedApp.plans.map(plan => (
+              {selectedApp.plans.map(plan => {
+                const isBelowMin = plan.price < MIN_TRANSACTION_AMOUNT;
+                const isDisabled = plan.stock === 0 || isBelowMin;
+                return (
                 <button
                   key={plan.id}
                   onClick={() => setSelectedPlan(plan)}
-                  disabled={plan.stock === 0}
+                  disabled={isDisabled}
                   className={`p-3 rounded-xl border-2 text-center transition-all ${selectedPlan?.id === plan.id
                       ? 'border-primary bg-primary/5 text-primary'
-                      : plan.stock === 0
+                      : isDisabled
                         ? 'border-outline-variant/20 bg-surface-container-high/50 opacity-50 cursor-not-allowed'
                         : 'border-outline-variant/30 hover:border-pink-300'
                     }`}
                 >
                   <p className="text-sm font-semibold">{plan.name}</p>
                   <p className="text-sm font-bold text-primary mt-0.5">{formatRupiah(plan.price)}</p>
-                  {plan.stock === 0 ? (
+                  {isBelowMin ? (
+                    <p className="text-[10px] text-error mt-0.5">Min. Rp 1.000</p>
+                  ) : plan.stock === 0 ? (
                     <p className="text-[10px] text-error mt-0.5">Habis</p>
                   ) : plan.stock > 0 && plan.stock <= 5 ? (
                     <p className="text-[10px] text-amber-500 mt-0.5">Sisa {plan.stock}</p>
                   ) : null}
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -315,7 +324,12 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
               </div>
 
               <button
+                disabled={price < MIN_TRANSACTION_AMOUNT}
                 onClick={() => {
+                  if (price < MIN_TRANSACTION_AMOUNT) {
+                    alert(MIN_TRANSACTION_ERROR);
+                    return;
+                  }
                   actions.setField('buyerName', username);
                   go({
                     nominal: {
@@ -329,7 +343,7 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
                   });
                   setStep('confirm');
                 }}
-                className="w-full py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all"
+                className="w-full py-3 rounded-full gradient-primary text-white font-semibold text-sm shadow-md hover:opacity-90 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Lanjut Konfirmasi
               </button>
@@ -353,6 +367,10 @@ export default function AppPremiumCheckout({ apps }: AppPremiumCheckoutProps) {
             targetInput: username,
           }}
           onConfirm={async () => {
+            if (price < MIN_TRANSACTION_AMOUNT) {
+              alert(MIN_TRANSACTION_ERROR);
+              return;
+            }
             setStep('payment');
             try {
               const res = await fetch('/api/orders/create', {

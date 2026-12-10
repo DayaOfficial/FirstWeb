@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ChevronRight, Gamepad2, Loader2 } from 'lucide-react';
-import { formatRupiah } from '@/lib/utils';
+import { formatRupiah, MIN_TRANSACTION_AMOUNT, MIN_TRANSACTION_ERROR } from '@/lib/utils';
+import MinTransactionNotice from '@/components/checkout/min-transaction-notice';
 import { createClient } from '@/lib/supabase/client';
 import { useCheckout } from '@/hooks/use-checkout';
 import ConfirmationStep from '@/components/checkout/confirmation-step';
@@ -73,6 +74,8 @@ export default function RobuxVilogPage() {
         <p className="text-sm text-on-surface-variant mt-2">Topup Robux via Login — Owner login langsung ke akun Anda untuk mengisi Robux.</p>
       </div>
 
+      <MinTransactionNotice />
+
       {step === 'select' && (
         <>
           {/* Package Selection */}
@@ -84,13 +87,23 @@ export default function RobuxVilogPage() {
               </p>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                {packages.map(pkg => (
-                  <button key={pkg.id} onClick={() => setSelected(pkg)}
-                    className={`rounded-xl p-4 border-2 text-center transition-all ${selected?.id === pkg.id ? 'border-primary bg-primary/5 shadow-md' : 'border-outline-variant/30 bg-surface-container-lowest shadow-soft hover:border-primary/50'}`}>
+                {packages.map(pkg => {
+                  const isBelowMin = pkg.price_sell < MIN_TRANSACTION_AMOUNT;
+                  return (
+                  <button key={pkg.id} disabled={isBelowMin} onClick={() => setSelected(pkg)}
+                    className={`rounded-xl p-4 border-2 text-center transition-all ${
+                      isBelowMin
+                        ? 'border-outline-variant/20 bg-surface-container-high/50 opacity-50 cursor-not-allowed'
+                        : selected?.id === pkg.id
+                          ? 'border-primary bg-primary/5 shadow-md'
+                          : 'border-outline-variant/30 bg-surface-container-lowest shadow-soft hover:border-primary/50'
+                    }`}>
                     <p className="text-2xl font-bold text-on-surface font-[family-name:var(--font-heading)]">{pkg.name}</p>
                     <p className="text-sm font-bold text-primary mt-1">{formatRupiah(pkg.price_sell)}</p>
+                    {isBelowMin && <p className="text-[10px] text-error font-semibold mt-0.5">Min. Rp 1.000</p>}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -130,8 +143,12 @@ export default function RobuxVilogPage() {
               </div>
 
               <button
-                disabled={!form.nameUser.trim() || !form.credential.trim() || !form.password.trim()}
+                disabled={!form.nameUser.trim() || !form.credential.trim() || !form.password.trim() || price < MIN_TRANSACTION_AMOUNT}
                 onClick={() => {
+                  if (price < MIN_TRANSACTION_AMOUNT) {
+                    alert(MIN_TRANSACTION_ERROR);
+                    return;
+                  }
                   go({
                     nominal: { id: selected.id, name: selected.name, price, price_sell: price },
                     targetInput,
@@ -157,6 +174,10 @@ export default function RobuxVilogPage() {
             targetInput,
           }}
           onConfirm={async () => {
+            if (price < MIN_TRANSACTION_AMOUNT) {
+              alert(MIN_TRANSACTION_ERROR);
+              return;
+            }
             setStep('payment');
             try {
               const res = await fetch('/api/orders/create', {

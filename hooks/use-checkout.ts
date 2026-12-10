@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { MIN_TRANSACTION_AMOUNT, MIN_TRANSACTION_ERROR } from '@/lib/utils';
 
 export type CheckoutStep = 'input' | 'nominal' | 'confirm' | 'payment' | 'result';
 
@@ -122,6 +123,12 @@ export function useCheckout(product: CheckoutProduct | null) {
     },
 
     async confirmAndPay() {
+      const expectedAmount = Math.round(state.nominal?.price_sell || state.nominal?.price || 0);
+      if (!Number.isFinite(expectedAmount) || expectedAmount < MIN_TRANSACTION_AMOUNT) {
+        go({ error: MIN_TRANSACTION_ERROR, step: 'confirm' });
+        return;
+      }
+
       go({ step: 'payment', error: null });
 
       try {

@@ -3,9 +3,10 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useCheckout } from '@/hooks/use-checkout';
-import { formatRupiah } from '@/lib/utils';
+import { formatRupiah, MIN_TRANSACTION_AMOUNT, MIN_TRANSACTION_ERROR } from '@/lib/utils';
 import ConfirmationStep from '@/components/checkout/confirmation-step';
 import PaymentStep from '@/components/checkout/payment-step';
+import MinTransactionNotice from '@/components/checkout/min-transaction-notice';
 import {
   Search, Globe, ChevronDown, RotateCcw, ShoppingCart, Loader2,
   ExternalLink, Info, Hash, Zap, AlertCircle, User,
@@ -268,6 +269,10 @@ export default function SMMPanelPage() {
       alert(`Jumlah harus antara ${selectedService.min_qty.toLocaleString()} - ${selectedService.max_qty.toLocaleString()}`);
       return;
     }
+    if (totalPrice < MIN_TRANSACTION_AMOUNT) {
+      alert(MIN_TRANSACTION_ERROR);
+      return;
+    }
 
     setOrdering(true);
     try {
@@ -386,6 +391,9 @@ export default function SMMPanelPage() {
           </li>
           <li>
             <strong>Akun Tidak Boleh Private:</strong> Pastikan akun target bersifat <strong>Publik (tidak dikunci/private)</strong> serta jangan ganti username sampai pesanan selesai. Pesanan pada akun private tidak dapat diproses atau di-refund.
+          </li>
+          <li>
+            <strong>Minimal Transaksi:</strong> Total pembayaran minimal <strong>Rp 1.000</strong> untuk dapat diproses via QRIS.
           </li>
         </ul>
       </div>
@@ -601,6 +609,8 @@ export default function SMMPanelPage() {
           </div>
         </div>
 
+        <MinTransactionNotice belowMinimum={totalPrice > 0 && totalPrice < MIN_TRANSACTION_AMOUNT} />
+
         {/* Action buttons */}
         <div className="flex gap-3 pt-2">
           <button
@@ -611,7 +621,7 @@ export default function SMMPanelPage() {
           </button>
           <button
             onClick={handleSubmit}
-            disabled={!selectedService || !target || !quantity || ordering || totalPrice <= 0}
+            disabled={!selectedService || !target || !quantity || ordering || totalPrice < MIN_TRANSACTION_AMOUNT}
             className="flex-1 py-3 rounded-xl gradient-primary text-white text-sm font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-lg shadow-primary/20"
           >
             {ordering ? (

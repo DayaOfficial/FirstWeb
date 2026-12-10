@@ -297,6 +297,7 @@ export default function AppPremiumOwnerPage() {
                             className="w-24 px-3 py-2 rounded-lg bg-surface-container-high border border-outline-variant/30 text-sm text-on-surface outline-none focus:border-primary"
                           />
                         </div>
+                        <p className="text-[11px] text-on-surface-variant">Minimal harga transaksi pembayaran QRIS adalah Rp 1.000.</p>
                         <div className="flex gap-2">
                           <button
                             onClick={() => addPlan(app.id)}

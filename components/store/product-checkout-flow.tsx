@@ -3,7 +3,8 @@
 import { useCheckout, type NominalOption } from '@/hooks/use-checkout';
 import ConfirmationStep from '@/components/checkout/confirmation-step';
 import PaymentStep from '@/components/checkout/payment-step';
-import { formatRupiah } from '@/lib/utils';
+import { formatRupiah, MIN_TRANSACTION_AMOUNT } from '@/lib/utils';
+import MinTransactionNotice from '@/components/checkout/min-transaction-notice';
 import { ChevronRight, Search, ArrowLeft, Smartphone, Wifi } from 'lucide-react';
 import Link from 'next/link';
 import { useState, useEffect } from 'react';
@@ -146,6 +147,8 @@ export default function ProductCheckoutFlow({
         {title}
       </h1>
 
+      <MinTransactionNotice />
+
       {/* Step 1: Input */}
       {state.step === 'input' && (
         <section className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 p-6 shadow-soft max-w-lg">
@@ -255,9 +258,12 @@ export default function ProductCheckoutFlow({
 
                 {/* Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {filtered.map(n => (
+                  {filtered.map(n => {
+                    const isBelowMin = n.price_sell < MIN_TRANSACTION_AMOUNT;
+                    return (
                     <button
                       key={n.id}
+                      disabled={isBelowMin}
                       onClick={() => actions.selectNominal({
                         id: n.id,
                         name: n.name,
@@ -266,17 +272,24 @@ export default function ProductCheckoutFlow({
                         buyer_sku_code: n.buyer_sku_code,
                         provider_code: n.provider_service_id,
                       } as NominalOption)}
-                      className={`p-4 rounded-2xl border-2 text-left transition-all duration-200 hover:shadow-md ${state.nominal?.id === n.id
-                          ? 'border-primary bg-primary/5 shadow-[0_0_15px_rgba(192,0,58,0.15)]'
-                          : 'border-outline-variant/30 hover:border-pink-300'
+                      className={`p-4 rounded-2xl border-2 text-left transition-all duration-200 ${
+                        isBelowMin
+                          ? 'border-outline-variant/20 bg-surface-container-high/50 opacity-50 cursor-not-allowed'
+                          : state.nominal?.id === n.id
+                            ? 'border-primary bg-primary/5 shadow-[0_0_15px_rgba(192,0,58,0.15)] hover:shadow-md'
+                            : 'border-outline-variant/30 hover:border-pink-300 hover:shadow-md'
                         }`}
                     >
                       <p className="font-semibold text-sm text-on-surface leading-tight">{n.name}</p>
                       <p className="text-primary font-bold mt-1 font-[family-name:var(--font-heading)]">
                         {formatRupiah(n.price_sell)}
                       </p>
+                      {isBelowMin && (
+                        <p className="text-[10px] text-error font-semibold mt-0.5">Min. Rp 1.000</p>
+                      )}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {filtered.length === 0 && (

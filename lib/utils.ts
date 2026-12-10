@@ -57,3 +57,8 @@ export function buildWhatsAppUrl(wa: string, message?: string): string {
   const phone = formatWhatsAppDigits(wa);
   return message ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}` : `https://wa.me/${phone}`;
 }
+
+export const MIN_TRANSACTION_AMOUNT = 1000;
+export const MAX_TRANSACTION_AMOUNT = 100000000;
+export const MIN_TRANSACTION_TEXT = 'Minimal transaksi pembayaran QRIS adalah Rp 1.000.';
+export const MIN_TRANSACTION_ERROR = 'Transaksi di bawah Rp 1.000 tidak dapat diproses (minimal Rp 1.000).';

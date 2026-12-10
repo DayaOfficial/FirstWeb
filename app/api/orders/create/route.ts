@@ -3,7 +3,7 @@ import { getSettings, getKiPay } from '@/lib/server-config';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { getLiveSmmServices } from '@/lib/sprint-catalog';
 import { getProducts } from '@/lib/smscode';
-import { generateOrderCode } from '@/lib/utils';
+import { generateOrderCode, MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT } from '@/lib/utils';
 import { createKiPayTransaction } from '@/lib/kipay';
 import { NextResponse } from 'next/server';
 
@@ -258,8 +258,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Produk tidak valid atau tidak ditemukan' }, { status: 400 });
   }
 
-  if (!Number.isFinite(serverAmount) || serverAmount < 500) {
-    return NextResponse.json({ error: 'Minimum pembayaran QRIS adalah Rp 500' }, { status: 400 });
+  serverAmount = Math.round(serverAmount);
+  if (!Number.isFinite(serverAmount) || serverAmount < MIN_TRANSACTION_AMOUNT || serverAmount > MAX_TRANSACTION_AMOUNT) {
+    return NextResponse.json(
+      {
+        error: `Minimal transaksi pembayaran QRIS adalah Rp ${MIN_TRANSACTION_AMOUNT.toLocaleString('id-ID')} (maksimal Rp ${MAX_TRANSACTION_AMOUNT.toLocaleString('id-ID')}).`,
+      },
+      { status: 400 },
+    );
   }
 
   const expiresAt = new Date();
