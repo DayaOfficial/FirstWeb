@@ -8,7 +8,7 @@ import ConfirmationStep from '@/components/checkout/confirmation-step';
 import PaymentStep from '@/components/checkout/payment-step';
 import {
   Search, Globe, ChevronDown, RotateCcw, ShoppingCart, Loader2,
-  ExternalLink, Info, Hash, Zap,
+  ExternalLink, Info, Hash, Zap, AlertCircle, User,
 } from 'lucide-react';
 
 /* ===== TYPES ===== */
@@ -209,6 +209,12 @@ export default function SMMPanelPage() {
     return products.find(p => p.id === selectedServiceId) || null;
   }, [products, selectedServiceId]);
 
+  // Deteksi khusus layanan suntik followers (cukup username saja, bukan URL)
+  const isFollowerService = useMemo(() => {
+    const text = `${selectedService?.name || ''} ${selectedService?.smm_category || selectedCategory || ''}`.toLowerCase();
+    return /follower|pengikut/.test(text);
+  }, [selectedService, selectedCategory]);
+
   // Price calculation
   const totalPrice = useMemo(() => {
     if (!selectedService || !quantity) return 0;
@@ -242,7 +248,20 @@ export default function SMMPanelPage() {
 
   // Submit order
   const handleSubmit = async () => {
-    if (!selectedService || !target || !quantity) return;
+    if (!selectedService || !target.trim() || !quantity) return;
+
+    let cleanTarget = target.trim();
+    if (isFollowerService) {
+      if (/^https?:\/\//i.test(cleanTarget) || cleanTarget.includes('/')) {
+        alert('Khusus layanan suntik followers, cukup masukkan username saja tanpa link URL (contoh: dayamart.id).');
+        return;
+      }
+      cleanTarget = cleanTarget.replace(/^@+/, '').trim();
+      if (!cleanTarget || /\s/.test(cleanTarget)) {
+        alert('Masukkan username Instagram/TikTok yang valid tanpa spasi dan tanpa tanda @.');
+        return;
+      }
+    }
 
     const qty = parseInt(quantity) || 0;
     if (qty < selectedService.min_qty || qty > selectedService.max_qty) {
@@ -265,7 +284,7 @@ export default function SMMPanelPage() {
           provider_code: selectedService.provider_code,
         },
         quantity: qty,
-        targetInput: target,
+        targetInput: cleanTarget,
         step: 'confirm' as const,
       });
     } catch {
@@ -350,6 +369,25 @@ export default function SMMPanelPage() {
         <p className="text-sm text-on-surface-variant mt-1">
           Boost sosial media kamu — followers, likes, views, comments & lainnya.
         </p>
+      </div>
+
+      {/* Penjelasan Aturan Input SMM Panel */}
+      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-1.5 text-xs text-amber-900">
+        <p className="font-bold flex items-center gap-1.5">
+          <AlertCircle size={15} className="text-amber-600 shrink-0" />
+          Petunjuk Penting Sebelum Order SMM Panel
+        </p>
+        <ul className="list-disc list-inside space-y-1 text-amber-800 leading-relaxed">
+          <li>
+            <strong>Khusus Suntik Followers (Instagram / TikTok / dll):</strong> Cukup masukkan <strong>username akun saja</strong> (tanpa link <code className="bg-amber-100 px-1 rounded">https://...</code> dan tanpa tanda <code className="bg-amber-100 px-1 rounded">@</code>, contoh: <code className="bg-amber-100 px-1 rounded">username_anda</code>).
+          </li>
+          <li>
+            <strong>Layanan Likes, Views, Komentar, &amp; Share:</strong> Masukkan <strong>link postingan / video</strong> target yang ingin diproses.
+          </li>
+          <li>
+            <strong>Akun Tidak Boleh Private:</strong> Pastikan akun target bersifat <strong>Publik (tidak dikunci/private)</strong> serta jangan ganti username sampai pesanan selesai. Pesanan pada akun private tidak dapat diproses atau di-refund.
+          </li>
+        </ul>
       </div>
 
       {/* ═══════ PLATFORM GRID ═══════ */}
@@ -471,18 +509,46 @@ export default function SMMPanelPage() {
         {/* Target */}
         <div>
           <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider mb-1.5 block">
-            Target *
+            {isFollowerService ? 'Username Target (Tanpa Link & Tanpa @) *' : 'Target (Link Postingan / Video) *'}
           </label>
           <div className="relative">
-            <ExternalLink size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50" />
+            {isFollowerService ? (
+              <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50" />
+            ) : (
+              <ExternalLink size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50" />
+            )}
             <input
-              type="url"
+              type="text"
               value={target}
               onChange={e => setTarget(e.target.value)}
-              placeholder="Masukkan link target (contoh: https://instagram.com/...)"
+              placeholder={
+                isFollowerService
+                  ? 'Masukkan username Instagram/TikTok saja (contoh: username_anda)'
+                  : 'Masukkan link postingan / video target (contoh: https://instagram.com/p/...)'
+              }
               className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all"
             />
           </div>
+          {isFollowerService ? (
+            <div className="mt-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-1">
+              <p className="font-semibold text-amber-900">Catatan Layanan Followers:</p>
+              <p>
+                • Cukup masukkan <strong>username saja</strong> (seperti username Instagram atau TikTok tanpa <code className="bg-amber-100 px-1 rounded">https://...</code> dan tanpa <code className="bg-amber-100 px-1 rounded">@</code>).
+              </p>
+              <p>
+                • Akun <strong>tidak boleh di-private</strong> selama proses berlangsung agar followers dapat masuk.
+              </p>
+              {(/^https?:\/\//i.test(target.trim()) || target.includes('/')) && (
+                <p className="font-bold text-error pt-0.5">
+                  Terdeteksi link URL — hapus link dan isi username akun saja.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-on-surface-variant mt-1.5">
+              Pastikan akun tidak di-private. Untuk layanan Followers, pilih kategori Followers lalu isi username saja.
+            </p>
+          )}
         </div>
 
         {/* Quantity + Price row */}

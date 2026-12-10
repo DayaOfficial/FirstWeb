@@ -31,7 +31,7 @@ export default function ConfirmationStep({ state, onConfirm, onBack }: Confirmat
 
       <div className="rounded-2xl bg-surface-container-lowest border border-outline-variant/30 p-5 space-y-3 shadow-soft">
         <Row label="Produk" value={product?.name || '-'} />
-        {targetInput && <Row label="Nomor Tujuan" value={targetInput} />}
+        {targetInput && <Row label={product?.category === 'SMM' ? 'Target' : 'Nomor Tujuan'} value={targetInput} />}
         {duration && <Row label="Durasi" value={duration.label} />}
         {nominal && <Row label="Nominal" value={nominal.name || nominal.label || '-'} />}
 
