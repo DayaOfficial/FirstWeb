@@ -19,7 +19,7 @@ async function getToken(): Promise<string> {
 
 async function api<T>(
   path: string,
-  opts: { method?: string; body?: unknown; token?: string; idempotencyKey?: string } = {},
+  opts: { method?: string; body?: unknown; token?: string; idempotencyKey?: string; timeoutMs?: number } = {},
 ): Promise<T> {
   const token = opts.token ?? (await getToken());
   const headers: Record<string, string> = {
@@ -31,6 +31,7 @@ async function api<T>(
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method || 'GET',
     headers,
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 10000),
     ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
   });
 
@@ -132,7 +133,7 @@ export interface SmsBalance {
 }
 
 export async function getBalance(): Promise<SmsBalance> {
-  return api('/balance');
+  return api('/balance', { timeoutMs: 5500 });
 }
 
 /* ═══ Orders ═══ */

@@ -25,7 +25,12 @@ export interface SprintConfig {
  * POST form-urlencoded ke SprintPedia API v2.
  * Mengikuti pola bot: key + action + extra params.
  */
-async function post(action: string, extra: Record<string, any>, cfg: SprintConfig) {
+async function post(
+  action: string,
+  extra: Record<string, any>,
+  cfg: SprintConfig,
+  opts?: { timeoutMs?: number },
+) {
   const payload: Record<string, string> = {
     key: cfg.apiKey,
     action: action,
@@ -42,6 +47,7 @@ async function post(action: string, extra: Record<string, any>, cfg: SprintConfi
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: params.toString(),
+    signal: AbortSignal.timeout(opts?.timeoutMs ?? 10000),
   });
 
   const text = await res.text();
@@ -115,4 +121,4 @@ export const sprintRefill = (cfg: SprintConfig, id: string) =>
 
 /** Cek saldo SprintPedia */
 export const sprintBalance = (cfg: SprintConfig) =>
-  post('balance', {}, cfg);
+  post('balance', {}, cfg, { timeoutMs: 5500 });

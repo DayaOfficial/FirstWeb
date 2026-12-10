@@ -113,22 +113,39 @@ export default function OwnerApiPage() {
     smscode: { token: '', webhookSecret: '', markupPct: '', markupFlat: '' },
   });
 
+  const parseTestResponse = async (res: Response): Promise<{ ok: boolean; data: any; errMsg?: string }> => {
+    const text = await res.text();
+    try {
+      const data = text ? JSON.parse(text) : {};
+      return { ok: true, data };
+    } catch {
+      const preview = text.trim().slice(0, 140);
+      return {
+        ok: false,
+        data: null,
+        errMsg: `HTTP ${res.status}${preview ? `: ${preview}` : ' (respons bukan JSON / kemungkinan timeout server)'}`,
+      };
+    }
+  };
+
   // Test Digiflazz connection
   const handleTestDigiflazz = async () => {
     setTesting('digiflazz');
     setTestResult(null);
     try {
       const res = await fetch('/api/owner/digiflazz/test', { method: 'POST' });
-      const data = await res.json();
-      if (data.ok) {
-        const keyInfo = data.keyUsed ? ` (${data.keyUsed})` : '';
-        setTestResult({ provider: 'digiflazz', msg: `✅ Terhubung${keyInfo}! Saldo: Rp ${Number(data.balance).toLocaleString('id-ID')}`, ok: true });
+      const parsed = await parseTestResponse(res);
+      if (!parsed.ok) {
+        setTestResult({ provider: 'digiflazz', msg: `❌ ${parsed.errMsg}`, ok: false });
+      } else if (parsed.data.ok) {
+        const keyInfo = parsed.data.keyUsed ? ` (${parsed.data.keyUsed})` : '';
+        setTestResult({ provider: 'digiflazz', msg: `✅ Terhubung${keyInfo}! Saldo: Rp ${Number(parsed.data.balance).toLocaleString('id-ID')}`, ok: true });
       } else {
-        const extra = data.hint ? `\n${data.hint}` : '';
-        setTestResult({ provider: 'digiflazz', msg: `❌ ${data.error}${extra}`, ok: false });
+        const extra = parsed.data.hint ? `\n${parsed.data.hint}` : '';
+        setTestResult({ provider: 'digiflazz', msg: `❌ ${parsed.data.error || `HTTP ${res.status}`}${extra}`, ok: false });
       }
-    } catch {
-      setTestResult({ provider: 'digiflazz', msg: '❌ Kesalahan jaringan', ok: false });
+    } catch (err: unknown) {
+      setTestResult({ provider: 'digiflazz', msg: `❌ Kesalahan jaringan${err instanceof Error ? `: ${err.message}` : ''}`, ok: false });
     }
     setTesting(null);
   };
@@ -139,14 +156,16 @@ export default function OwnerApiPage() {
     setTestResult(null);
     try {
       const res = await fetch('/api/owner/sprintpedia/test', { method: 'POST' });
-      const data = await res.json();
-      if (data.ok) {
-        setTestResult({ provider: 'sprintpedia', msg: `✅ Terhubung! Saldo: Rp ${Number(data.balance).toLocaleString('id-ID')}`, ok: true });
+      const parsed = await parseTestResponse(res);
+      if (!parsed.ok) {
+        setTestResult({ provider: 'sprintpedia', msg: `❌ ${parsed.errMsg}`, ok: false });
+      } else if (parsed.data.ok) {
+        setTestResult({ provider: 'sprintpedia', msg: `✅ Terhubung! Saldo: Rp ${Number(parsed.data.balance).toLocaleString('id-ID')}`, ok: true });
       } else {
-        setTestResult({ provider: 'sprintpedia', msg: `❌ ${data.error}`, ok: false });
+        setTestResult({ provider: 'sprintpedia', msg: `❌ ${parsed.data.error || `HTTP ${res.status}`}`, ok: false });
       }
-    } catch {
-      setTestResult({ provider: 'sprintpedia', msg: '❌ Kesalahan jaringan', ok: false });
+    } catch (err: unknown) {
+      setTestResult({ provider: 'sprintpedia', msg: `❌ Kesalahan jaringan${err instanceof Error ? `: ${err.message}` : ''}`, ok: false });
     }
     setTesting(null);
   };
@@ -157,18 +176,20 @@ export default function OwnerApiPage() {
     setTestResult(null);
     try {
       const res = await fetch('/api/debug/kipay');
-      const data = await res.json();
-      if (data.testCreate?.ok) {
+      const parsed = await parseTestResponse(res);
+      if (!parsed.ok) {
+        setTestResult({ provider: 'kipay', msg: `❌ ${parsed.errMsg}`, ok: false });
+      } else if (parsed.data.testCreate?.ok) {
         setTestResult({
           provider: 'kipay',
-          msg: `✅ Terhubung (${data.testCreate.mode || 'ok'})! Test QRIS berhasil (trx: ${data.testCreate.trxId})`,
+          msg: `✅ Terhubung (${parsed.data.testCreate.mode || 'ok'})! Test QRIS berhasil (trx: ${parsed.data.testCreate.trxId})`,
           ok: true,
         });
       } else {
-        setTestResult({ provider: 'kipay', msg: `❌ ${data.testCreate?.error || data.error || 'Gagal koneksi'}`, ok: false });
+        setTestResult({ provider: 'kipay', msg: `❌ ${parsed.data.testCreate?.error || parsed.data.error || `HTTP ${res.status}`}`, ok: false });
       }
-    } catch {
-      setTestResult({ provider: 'kipay', msg: '❌ Kesalahan jaringan', ok: false });
+    } catch (err: unknown) {
+      setTestResult({ provider: 'kipay', msg: `❌ Kesalahan jaringan${err instanceof Error ? `: ${err.message}` : ''}`, ok: false });
     }
     setTesting(null);
   };
@@ -179,14 +200,16 @@ export default function OwnerApiPage() {
     setTestResult(null);
     try {
       const res = await fetch('/api/nokos/balance');
-      const data = await res.json();
-      if (data.ok) {
-        setTestResult({ provider: 'smscode', msg: `✅ Terhubung! Saldo: Rp ${Number(data.data.balance).toLocaleString('id-ID')}`, ok: true });
+      const parsed = await parseTestResponse(res);
+      if (!parsed.ok) {
+        setTestResult({ provider: 'smscode', msg: `❌ ${parsed.errMsg}`, ok: false });
+      } else if (parsed.data.ok) {
+        setTestResult({ provider: 'smscode', msg: `✅ Terhubung! Saldo: Rp ${Number(parsed.data.data.balance).toLocaleString('id-ID')}`, ok: true });
       } else {
-        setTestResult({ provider: 'smscode', msg: `❌ ${data.error || 'Gagal koneksi'}`, ok: false });
+        setTestResult({ provider: 'smscode', msg: `❌ ${parsed.data.error || `HTTP ${res.status}`}`, ok: false });
       }
-    } catch {
-      setTestResult({ provider: 'smscode', msg: '❌ Kesalahan jaringan', ok: false });
+    } catch (err: unknown) {
+      setTestResult({ provider: 'smscode', msg: `❌ Kesalahan jaringan${err instanceof Error ? `: ${err.message}` : ''}`, ok: false });
     }
     setTesting(null);
   };

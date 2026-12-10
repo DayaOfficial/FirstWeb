@@ -61,8 +61,13 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
   let lastRc = '';
   let lastRaw: unknown = null;
   const triedKeys: string[] = [];
+  const startedAt = Date.now();
+  const MAX_TOTAL_MS = 6500;
 
   for (const entry of cfg.readKeyEntries) {
+    if (triedKeys.length > 0 && Date.now() - startedAt > MAX_TOTAL_MS) {
+      break;
+    }
     triedKeys.push(`${entry.label}: ${maskKeyPreview(entry.key)}`);
 
     const sign = crypto
@@ -71,11 +76,15 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
       .digest('hex');
 
     try {
-      const json = await fetchJson(`${BASE}/cek-saldo`, {
-        cmd: 'deposit',
-        username: cfg.username,
-        sign,
-      });
+      const json = await fetchJson(
+        `${BASE}/cek-saldo`,
+        {
+          cmd: 'deposit',
+          username: cfg.username,
+          sign,
+        },
+        { timeoutMs: 4500 },
+      );
 
       lastRaw = json;
       const d = (json && typeof json === 'object' ? json.data : null) as Record<string, unknown> | null;
@@ -117,7 +126,8 @@ export async function fetchDigiflazzBalance(): Promise<DigiflazzBalanceCheckResu
       break;
     } catch (err: unknown) {
       lastError = err instanceof Error ? err.message : 'Gagal menghubungi API Digiflazz';
-      continue;
+      // Error jaringan / timeout tidak akan sembuh dengan ganti key — langsung stop
+      break;
     }
   }
 

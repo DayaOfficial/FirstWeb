@@ -142,17 +142,23 @@ export async function getKiPay() {
  * If DIGIFLAZZ_PROXY_URL is set AND the target is api.digiflazz.com,
  * routes through the proxy for fixed-IP whitelist compliance.
  */
-export async function fetchJson(url: string, body: Record<string, unknown>) {
-  const proxyUrl = process.env.DIGIFLAZZ_PROXY_URL;
+export async function fetchJson(
+  url: string,
+  body: Record<string, unknown>,
+  opts?: { timeoutMs?: number },
+) {
+  const timeoutMs = opts?.timeoutMs ?? 8000;
+  const rawProxyUrl = process.env.DIGIFLAZZ_PROXY_URL;
+  const proxyUrl = rawProxyUrl ? rawProxyUrl.trim().replace(/\/+$/, '') : '';
   const proxySecret = process.env.DIGIFLAZZ_PROXY_SECRET || '';
 
   // Direct fetch helper
-  async function directFetch() {
+  async function directFetch(directTimeoutMs: number) {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(directTimeoutMs),
     });
     const text = await res.text();
     try {
@@ -173,12 +179,13 @@ export async function fetchJson(url: string, body: Record<string, unknown>) {
       proxyHeaders['Authorization'] = `Bearer ${proxySecret}`;
     }
 
+    const halfTimeout = Math.max(2500, Math.min(timeoutMs, 4500));
     try {
       const res = await fetch(`${proxyUrl}/proxy`, {
         method: 'POST',
         headers: proxyHeaders,
         body: JSON.stringify({ url, data: body }),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(halfTimeout),
       });
       const text = await res.text();
       try {
@@ -189,12 +196,12 @@ export async function fetchJson(url: string, body: Record<string, unknown>) {
         );
       }
     } catch (proxyErr: any) {
-      // Proxy gagal → fallback ke direct call
+      // Proxy gagal → fallback ke direct call dengan sisa waktu aman
       console.warn('[fetchJson] Proxy gagal, fallback direct:', proxyErr.message);
-      return directFetch();
+      return directFetch(halfTimeout);
     }
   }
 
   // Direct call (non-Digiflazz or no proxy)
-  return directFetch();
+  return directFetch(timeoutMs);
 }

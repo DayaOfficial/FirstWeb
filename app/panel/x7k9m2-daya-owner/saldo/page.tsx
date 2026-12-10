@@ -29,6 +29,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 export default function SaldoProviderPage() {
   const [balances, setBalances] = useState<BalanceData[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [refreshingProvider, setRefreshingProvider] = useState<string | null>(null);
 
@@ -38,28 +39,45 @@ export default function SaldoProviderPage() {
     } else {
       setLoading(true);
     }
+    setLoadError(null);
 
     try {
       const url = `/api/owner/balance${provider ? `?provider=${provider}` : ''}`;
       const res = await fetch(url);
-      const { balances: b } = await res.json();
+      const rawText = await res.text();
+      let payload: { balances?: BalanceData[]; error?: string } | null = null;
+      try {
+        payload = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        payload = null;
+      }
 
+      if (!res.ok || !Array.isArray(payload?.balances)) {
+        const msg =
+          payload?.error ||
+          `Gagal memuat saldo (HTTP ${res.status}${rawText ? `: ${rawText.slice(0, 140)}` : ''})`;
+        setLoadError(msg);
+        return;
+      }
+
+      const b = payload.balances;
       if (provider) {
         // Update hanya provider yang di-refresh
-        setBalances(prev =>
-          prev.map(existing =>
-            existing.provider === provider
-              ? (b.find((n: BalanceData) => n.provider === provider) ?? existing)
-              : existing
-          )
-        );
+        setBalances(prev => {
+          const updated = b.find((n: BalanceData) => n.provider === provider);
+          if (!updated) return prev;
+          const exists = prev.some(existing => existing.provider === provider);
+          return exists
+            ? prev.map(existing => (existing.provider === provider ? updated : existing))
+            : [...prev, updated];
+        });
       } else {
-        setBalances(b ?? []);
+        setBalances(b);
       }
 
       setLastUpdated(new Date());
-    } catch {
-      // ignore
+    } catch (err: unknown) {
+      setLoadError(err instanceof Error ? `Kesalahan jaringan: ${err.message}` : 'Kesalahan jaringan saat memuat saldo.');
     } finally {
       setLoading(false);
       setRefreshingProvider(null);
@@ -102,6 +120,17 @@ export default function SaldoProviderPage() {
           Perbarui Semua
         </button>
       </div>
+
+      {/* Error banner jika gagal mengambil saldo */}
+      {loadError && (
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-error/10 border border-error/20 animate-fade-in">
+          <AlertTriangle size={18} className="text-error shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-error">Gagal memuat saldo provider</p>
+            <p className="text-xs text-error/85 mt-0.5 break-words">{loadError}</p>
+          </div>
+        </div>
+      )}
 
       {/* Kartu Saldo */}
       {loading && balances.length === 0 ? (
@@ -208,7 +237,7 @@ export default function SaldoProviderPage() {
       )}
 
       {/* Info saldo kosong */}
-      {!loading && balances.length === 0 && (
+      {!loading && !loadError && balances.length === 0 && (
         <div className="text-center py-16 bg-surface-container-lowest rounded-xl border border-outline-variant/30">
           <Wallet size={48} className="mx-auto mb-4 text-on-surface-variant/30" />
           <p className="text-sm text-on-surface-variant font-semibold">Belum ada data saldo.</p>

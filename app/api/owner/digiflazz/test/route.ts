@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { requireOwner } from '@/lib/auth-guard';
 import { fetchDigiflazzBalance } from '@/lib/providers/digiflazz';
 
+export const maxDuration = 30;
+export const dynamic = 'force-dynamic';
+
 /**
  * POST /api/owner/digiflazz/test
  * Test Digiflazz connection by checking balance (khusus owner).
