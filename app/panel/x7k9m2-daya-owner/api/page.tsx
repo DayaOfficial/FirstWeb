@@ -88,14 +88,10 @@ const PROVIDERS: ProviderDef[] = [
     settingsMap: {
       token: 'smscode_token',
       webhookSecret: 'smscode_webhook_secret',
-      markupPct: 'nokos_markup_pct',
-      markupFlat: 'nokos_markup_flat',
     },
     fields: [
       { key: 'token', label: 'API Token', type: 'password', placeholder: 'Bearer token dari dashboard SMSCode.gg', helper: 'Dapatkan di smscode.gg → Account Settings' },
       { key: 'webhookSecret', label: 'Webhook Secret', type: 'password', placeholder: 'Secret dari SMSCode dashboard → Webhook' },
-      { key: 'markupPct', label: 'Markup Persentase (%)', type: 'text', placeholder: '0', helper: 'Contoh: 20 = harga modal + 20%' },
-      { key: 'markupFlat', label: 'Markup Flat (Rp)', type: 'text', placeholder: '0', helper: 'Ditambahkan setelah persentase. Contoh: 2000 = + Rp2.000' },
     ],
   },
 ];
@@ -114,7 +110,7 @@ export default function OwnerApiPage() {
     digiflazz: { username: '', apiKey: '', prodKey: '', proxyUrl: '', proxySecret: '', nomorTujuan: '', kodeProduk: '' },
     sprintpedia: { apiKey: '', secretKey: '' },
     kipay: { apiKey: '', webhookSecret: '' },
-    smscode: { token: '', webhookSecret: '', markupPct: '', markupFlat: '' },
+    smscode: { token: '', webhookSecret: '' },
   });
 
   const parseTestResponse = async (res: Response): Promise<{ ok: boolean; data: any; errMsg?: string }> => {

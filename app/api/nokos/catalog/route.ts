@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
-import { getServices, getCountries, getProducts, getOperators, SmsCodeError } from '@/lib/smscode';
-import { getSettings } from '@/lib/server-config';
+import {
+  getServices,
+  getCountries,
+  getProducts,
+  getOperators,
+  getNokosProfitRp,
+  calcNokosSellPrice,
+  SmsCodeError,
+} from '@/lib/smscode';
 
 /**
  * GET /api/nokos/catalog?type=services&country_id=6
@@ -14,16 +21,7 @@ export async function GET(req: Request) {
   const type = searchParams.get('type') || 'services';
 
   try {
-    const settings = await getSettings(['nokos_markup_pct', 'nokos_markup_flat']);
-    const markupPct = Number(settings.nokos_markup_pct || '0');
-    const markupFlat = Number(settings.nokos_markup_flat || '0');
-
-    function applyMarkup(price: number): number {
-      let final = price;
-      if (markupPct > 0) final = Math.ceil(final * (1 + markupPct / 100));
-      final += markupFlat;
-      return final;
-    }
+    const profitRp = await getNokosProfitRp();
 
     if (type === 'countries') {
       const data = await getCountries();
@@ -49,7 +47,11 @@ export async function GET(req: Request) {
         ...(operatorId ? { operatorId: Number(operatorId) } : {}),
         limit: 100,
       });
-      const data = raw.map(p => ({ ...p, sell_price: applyMarkup(p.price), cost_price: p.price }));
+      const data = raw.map(p => ({
+        ...p,
+        sell_price: calcNokosSellPrice(p.price, profitRp),
+        cost_price: p.price,
+      }));
       return NextResponse.json({ ok: true, data });
     }
 

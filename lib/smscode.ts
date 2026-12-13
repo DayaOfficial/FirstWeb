@@ -136,6 +136,21 @@ export async function getBalance(): Promise<SmsBalance> {
   return api('/balance', { timeoutMs: 5500 });
 }
 
+/* ═══ Pricing ═══ */
+
+export async function getNokosProfitRp(): Promise<number> {
+  const s = await getSettings(['nokos_markup_flat']);
+  const parsed = Number(s.nokos_markup_flat || '0');
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return Math.round(parsed);
+}
+
+export function calcNokosSellPrice(costPrice: number, profitRp: number): number {
+  const base = Number(costPrice);
+  if (!Number.isFinite(base)) return 0;
+  return Math.round(base) + Math.max(0, Math.round(profitRp));
+}
+
 /* ═══ Orders ═══ */
 
 export interface SmsOrder {

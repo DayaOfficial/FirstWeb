@@ -2,7 +2,7 @@ import { createServiceClient } from '@/lib/supabase/server';
 import { getSettings, getKiPay } from '@/lib/server-config';
 import { requireUser, isOwnerUser } from '@/lib/auth-guard';
 import { getLiveSmmServices } from '@/lib/sprint-catalog';
-import { getProducts } from '@/lib/smscode';
+import { getProducts, getNokosProfitRp, calcNokosSellPrice } from '@/lib/smscode';
 import { generateOrderCode, MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT } from '@/lib/utils';
 import { createKiPayTransaction } from '@/lib/kipay';
 import { NextResponse } from 'next/server';
@@ -113,12 +113,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Stok nomor Nokos saat ini kosong' }, { status: 400 });
     }
 
-    const settings = await getSettings(['nokos_markup_pct', 'nokos_markup_flat']);
-    const markupPct = Number(settings.nokos_markup_pct || '0');
-    const markupFlat = Number(settings.nokos_markup_flat || '0');
-    let calcPrice = Number(matched.price);
-    if (markupPct > 0) calcPrice = Math.ceil(calcPrice * (1 + markupPct / 100));
-    calcPrice += markupFlat;
+    const profitRp = await getNokosProfitRp();
+    const calcPrice = calcNokosSellPrice(matched.price, profitRp);
 
     module = 'nokos';
     quantity = 1;
