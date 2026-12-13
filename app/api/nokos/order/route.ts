@@ -66,9 +66,11 @@ export async function POST(req: Request) {
 
   // Gunakan parameter yang dikunci server di meta saat orders/create jika tersedia
   const resolvedCatalogId = currentMeta.nokos_server_locked
-    ? Number(currentMeta.smscode_catalog_product_id)
+    ? (currentMeta.smscode_catalog_product_id ? Number(currentMeta.smscode_catalog_product_id) : undefined)
     : Number(catalog_product_id || currentMeta.smscode_catalog_product_id || 0) || undefined;
-  const resolvedProductId = !currentMeta.nokos_server_locked && product_id ? Number(product_id) : undefined;
+  const resolvedProductId = currentMeta.nokos_server_locked
+    ? (currentMeta.smscode_product_id ? Number(currentMeta.smscode_product_id) : undefined)
+    : (product_id ? Number(product_id) : undefined);
   const resolvedMaxPrice = currentMeta.nokos_server_locked
     ? Number(currentMeta.smscode_max_price)
     : (max_price ? Number(max_price) : currentMeta.smscode_max_price ? Number(currentMeta.smscode_max_price) : undefined);
@@ -98,9 +100,11 @@ export async function POST(req: Request) {
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
       const idempotencyKey = `daya-${dayamart_order_id}-${attempt}`;
+      // Percobaan pertama gunakan product_id spesifik; jika gagal/habis dan ada catalog_product_id, fallback ke catalog_product_id
+      const useSpecificProductId = attempt === 1 ? resolvedProductId : (resolvedCatalogId ? undefined : resolvedProductId);
       const result = await createOrder({
-        productId: resolvedProductId,
-        catalogProductId: resolvedCatalogId,
+        productId: useSpecificProductId,
+        catalogProductId: useSpecificProductId ? undefined : resolvedCatalogId,
         maxPrice: resolvedMaxPrice,
         quantity: 1,
         idempotencyKey,

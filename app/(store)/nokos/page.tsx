@@ -329,6 +329,7 @@ function NokosPage() {
           nokos_country_id: selectedCountry.id,
           nokos_platform_id: selectedService.id,
           nokos_operator_id: selectedOperator?.operator_id ?? null,
+          nokos_product_id: product.id,
           nokos_catalog_product_id: product.catalog_product_id,
         }),
       });

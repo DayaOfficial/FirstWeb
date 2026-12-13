@@ -36,6 +36,7 @@ export async function POST(req: Request) {
     nokos_country_id,
     nokos_platform_id,
     nokos_operator_id,
+    nokos_product_id,
     nokos_catalog_product_id,
   } = body;
 
@@ -55,13 +56,26 @@ export async function POST(req: Request) {
   if (module_hint === 'nokos') {
     const countryId = Number(nokos_country_id);
     const platformId = Number(nokos_platform_id);
-    const catalogProductId = Number(nokos_catalog_product_id);
+    const nokosProdId =
+      nokos_product_id !== undefined && nokos_product_id !== null && nokos_product_id !== ''
+        ? Number(nokos_product_id)
+        : undefined;
+    const catalogProductId =
+      nokos_catalog_product_id !== undefined && nokos_catalog_product_id !== null && nokos_catalog_product_id !== ''
+        ? Number(nokos_catalog_product_id)
+        : undefined;
     const operatorId =
       nokos_operator_id !== undefined && nokos_operator_id !== null && nokos_operator_id !== ''
         ? Number(nokos_operator_id)
         : undefined;
 
-    if (!Number.isFinite(countryId) || !Number.isFinite(platformId) || !Number.isFinite(catalogProductId)) {
+    if (
+      !Number.isFinite(countryId) ||
+      !Number.isFinite(platformId) ||
+      (nokosProdId === undefined && catalogProductId === undefined) ||
+      (nokosProdId !== undefined && !Number.isFinite(nokosProdId)) ||
+      (catalogProductId !== undefined && !Number.isFinite(catalogProductId))
+    ) {
       return NextResponse.json({ error: 'Parameter produk Nokos tidak lengkap' }, { status: 400 });
     }
 
@@ -77,7 +91,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Gagal memuat harga Nokos: ' + (err?.message || 'Error') }, { status: 502 });
     }
 
-    const matched = rawProducts.find(p => Number(p.catalog_product_id) === catalogProductId);
+    // Prioritaskan kecocokan unik berdasarkan product.id (karena beberapa server bisa berbagi catalog_product_id)
+    let matched =
+      nokosProdId !== undefined
+        ? rawProducts.find(p => Number(p.id) === nokosProdId)
+        : undefined;
+
+    if (!matched && catalogProductId !== undefined) {
+      const candidates = rawProducts.filter(p => Number(p.catalog_product_id) === catalogProductId);
+      const avail = candidates.filter(p => p.available > 0);
+      const pool = avail.length > 0 ? avail : candidates;
+      matched =
+        (operatorId !== undefined ? pool.find(p => Number(p.operator_id) === operatorId) : undefined) ||
+        pool[0];
+    }
+
     if (!matched) {
       return NextResponse.json({ error: 'Produk Nokos tidak ditemukan atau tidak tersedia' }, { status: 404 });
     }
@@ -98,6 +126,7 @@ export async function POST(req: Request) {
     meta.nokos_country_id = countryId;
     meta.nokos_platform_id = platformId;
     if (operatorId !== undefined) meta.nokos_operator_id = operatorId;
+    meta.smscode_product_id = matched.id;
     meta.smscode_catalog_product_id = matched.catalog_product_id;
     meta.smscode_max_price = matched.price;
     meta.nokos_server_locked = true;
@@ -260,9 +289,12 @@ export async function POST(req: Request) {
 
   serverAmount = Math.round(serverAmount);
   if (!Number.isFinite(serverAmount) || serverAmount < MIN_TRANSACTION_AMOUNT || serverAmount > MAX_TRANSACTION_AMOUNT) {
+    const priceDetail = Number.isFinite(serverAmount)
+      ? ` (nominal dihitung: Rp ${serverAmount.toLocaleString('id-ID')})`
+      : '';
     return NextResponse.json(
       {
-        error: `Minimal transaksi pembayaran QRIS adalah Rp ${MIN_TRANSACTION_AMOUNT.toLocaleString('id-ID')} (maksimal Rp ${MAX_TRANSACTION_AMOUNT.toLocaleString('id-ID')}).`,
+        error: `Minimal transaksi pembayaran QRIS adalah Rp ${MIN_TRANSACTION_AMOUNT.toLocaleString('id-ID')} (maksimal Rp ${MAX_TRANSACTION_AMOUNT.toLocaleString('id-ID')})${priceDetail}.`,
       },
       { status: 400 },
     );
