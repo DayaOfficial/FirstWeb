@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { Stethoscope, CheckCircle2, XCircle, Loader2, RefreshCw } from 'lucide-react';
+import { Stethoscope, CheckCircle2, XCircle, Loader2, RefreshCw, Search } from 'lucide-react';
 
 interface DiagRow {
   name: string;
@@ -10,10 +10,54 @@ interface DiagRow {
   message: string;
 }
 
+interface RawCatalogResult {
+  ok: boolean;
+  error?: string;
+  username?: string;
+  prepaid_count?: number;
+  prepaid_active_count?: number;
+  pasca_count?: number;
+  pasca_active_count?: number;
+  db_digiflazz_count?: number;
+  db_error?: string | null;
+  prepaid_error?: string | null;
+  pasca_error?: string | null;
+  mapped_categories?: Record<string, number>;
+  prepaid_categories?: Record<string, number>;
+  transport?: { via: string; proxyHost?: string; proxyError?: string } | null;
+}
+
 export default function DiagnosaPage() {
   const supabase = createClient();
   const [rows, setRows] = useState<DiagRow[]>([]);
   const [running, setRunning] = useState(false);
+  const [rawLoading, setRawLoading] = useState(false);
+  const [rawResult, setRawResult] = useState<RawCatalogResult | null>(null);
+
+  async function runRawCatalog() {
+    setRawLoading(true);
+    setRawResult(null);
+    try {
+      const res = await fetch('/api/owner/digiflazz/raw');
+      const text = await res.text();
+      let data: Record<string, any> | null = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!data) {
+        setRawResult({ ok: false, error: `HTTP ${res.status}: respons bukan JSON` });
+      } else if (!res.ok) {
+        setRawResult({ ok: false, error: data.error || `HTTP ${res.status}` });
+      } else {
+        setRawResult({ ok: true, ...data });
+      }
+    } catch (err: unknown) {
+      setRawResult({ ok: false, error: err instanceof Error ? err.message : 'Kesalahan jaringan' });
+    }
+    setRawLoading(false);
+  }
 
   async function run() {
     setRunning(true);
@@ -194,6 +238,71 @@ export default function DiagnosaPage() {
           )}
         </div>
       )}
+
+      {/* Diagnostik Raw Digiflazz */}
+      <div className="pt-6 border-t border-outline-variant/30 space-y-4">
+        <div>
+          <h3 className="text-lg font-bold text-on-surface font-[family-name:var(--font-heading)]">
+            Diagnostik Raw Digiflazz
+          </h3>
+          <p className="text-xs text-on-surface-variant mt-1">
+            Periksa langsung isi katalog dari API Digiflazz (aktif/nonaktif, kategori, jalur proxy, dan jumlah produk yang tersimpan di database).
+          </p>
+        </div>
+
+        <button
+          onClick={runRawCatalog}
+          disabled={rawLoading}
+          className="px-5 py-2.5 rounded-full border border-outline-variant bg-surface-container-lowest text-on-surface font-semibold text-sm hover:border-primary hover:text-primary transition-all disabled:opacity-50 flex items-center gap-2"
+        >
+          {rawLoading ? (
+            <><Loader2 size={16} className="animate-spin" /> Memeriksa Katalog...</>
+          ) : (
+            <><Search size={16} /> Cek Katalog Raw Digiflazz</>
+          )}
+        </button>
+
+        {rawResult && (
+          <div className={`rounded-xl p-5 border text-sm space-y-2 ${rawResult.ok && !rawResult.prepaid_error ? 'bg-surface-container-lowest border-outline-variant/30 text-on-surface' : 'bg-red-500/5 border-red-500/20 text-red-700'}`}>
+            {!rawResult.ok ? (
+              <p className="font-semibold">❌ Gagal cek katalog: {rawResult.error}</p>
+            ) : (
+              <>
+                <p className="font-bold">Username Digiflazz: {rawResult.username}</p>
+                {rawResult.transport && (
+                  <p className="text-xs text-on-surface-variant">
+                    Jalur koneksi: {rawResult.transport.via === 'proxy' ? `Proxy (${rawResult.transport.proxyHost})` : `Direct${rawResult.transport.proxyError ? ` (proxy gagal: ${rawResult.transport.proxyError})` : ''}`}
+                  </p>
+                )}
+                {rawResult.prepaid_error ? (
+                  <p className="text-xs font-semibold text-red-700">❌ Prepaid error: {rawResult.prepaid_error}</p>
+                ) : (
+                  <p className="text-xs">
+                    Produk dari API Digiflazz — Prepaid: <strong>{rawResult.prepaid_count}</strong> ({rawResult.prepaid_active_count} aktif) · Pasca: <strong>{rawResult.pasca_count}</strong> ({rawResult.pasca_active_count} aktif)
+                  </p>
+                )}
+                {rawResult.pasca_error && (
+                  <p className="text-xs text-amber-700">⚠️ Pasca: {rawResult.pasca_error}</p>
+                )}
+                <p className="text-xs">
+                  Produk Digiflazz tersimpan di database website: <strong>{rawResult.db_digiflazz_count ?? 0}</strong>
+                  {rawResult.db_error ? ` (Error DB: ${rawResult.db_error})` : ''}
+                </p>
+                {rawResult.mapped_categories && Object.keys(rawResult.mapped_categories).length > 0 && (
+                  <p className="text-xs text-on-surface-variant">
+                    Kategori website: {Object.entries(rawResult.mapped_categories).map(([k, v]) => `${k}: ${v}`).join(' · ')}
+                  </p>
+                )}
+                {rawResult.prepaid_categories && Object.keys(rawResult.prepaid_categories).length > 0 && (
+                  <p className="text-xs text-on-surface-variant">
+                    Kategori asli Digiflazz: {Object.entries(rawResult.prepaid_categories).map(([k, v]) => `${k}: ${v}`).join(' · ')}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -262,13 +262,14 @@ export async function fetchJson(
     }
 
     const proxyEndpoint = resolveProxyEndpoint(proxyUrl);
-    const halfTimeout = Math.max(2500, Math.min(timeoutMs, 4500));
+    const proxyTimeout = Math.max(2500, timeoutMs);
+    const fallbackTimeout = Math.max(2500, Math.min(timeoutMs, 6000));
     try {
       const res = await fetch(proxyEndpoint, {
         method: 'POST',
         headers: proxyHeaders,
         body: JSON.stringify({ url, data: body }),
-        signal: AbortSignal.timeout(halfTimeout),
+        signal: AbortSignal.timeout(proxyTimeout),
       });
       const text = await res.text();
       let parsed: any;
@@ -289,7 +290,7 @@ export async function fetchJson(
       const errMsg = proxyErr?.message || 'Proxy gagal dihubungi';
       console.warn('[fetchJson] Proxy gagal, fallback direct:', errMsg);
       opts?.onMeta?.({ via: 'direct', proxyConfigured: true, proxyHost, proxyError: errMsg });
-      return directFetch(halfTimeout);
+      return directFetch(fallbackTimeout);
     }
   }
 

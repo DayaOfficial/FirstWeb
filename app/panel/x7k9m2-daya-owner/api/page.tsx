@@ -106,6 +106,23 @@ export default function OwnerApiPage() {
   const [migrateMsg, setMigrateMsg] = useState('');
   const [testResult, setTestResult] = useState<{ provider: string; msg: string; ok: boolean } | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
+  const [rawLoading, setRawLoading] = useState(false);
+  const [rawDiag, setRawDiag] = useState<{
+    ok: boolean;
+    error?: string;
+    username?: string;
+    prepaid_count?: number;
+    prepaid_active_count?: number;
+    pasca_count?: number;
+    pasca_active_count?: number;
+    db_digiflazz_count?: number;
+    db_error?: string | null;
+    prepaid_error?: string | null;
+    pasca_error?: string | null;
+    mapped_categories?: Record<string, number>;
+    prepaid_categories?: Record<string, number>;
+    transport?: { via: string; proxyHost?: string; proxyError?: string } | null;
+  } | null>(null);
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>({
     digiflazz: { username: '', apiKey: '', prodKey: '', proxyUrl: '', proxySecret: '', nomorTujuan: '', kodeProduk: '' },
     sprintpedia: { apiKey: '', secretKey: '' },
@@ -156,6 +173,26 @@ export default function OwnerApiPage() {
       setTestResult({ provider: 'digiflazz', msg: `❌ Kesalahan jaringan${err instanceof Error ? `: ${err.message}` : ''}`, ok: false });
     }
     setTesting(null);
+  };
+
+  // Raw catalog diagnostic for Digiflazz
+  const handleCheckDigiflazzRaw = async () => {
+    setRawLoading(true);
+    setRawDiag(null);
+    try {
+      const res = await fetch('/api/owner/digiflazz/raw');
+      const parsed = await parseTestResponse(res);
+      if (!parsed.ok) {
+        setRawDiag({ ok: false, error: parsed.errMsg });
+      } else if (!res.ok) {
+        setRawDiag({ ok: false, error: parsed.data?.error || `HTTP ${res.status}` });
+      } else {
+        setRawDiag({ ok: true, ...parsed.data });
+      }
+    } catch (err: unknown) {
+      setRawDiag({ ok: false, error: err instanceof Error ? err.message : 'Kesalahan jaringan' });
+    }
+    setRawLoading(false);
   };
 
   // Test SprintPedia connection
@@ -462,14 +499,25 @@ export default function OwnerApiPage() {
                         <Settings size={14} /> Konfigurasi
                       </button>
                       {p.id === 'digiflazz' && connected && (
-                        <button
-                          onClick={handleTestDigiflazz}
-                          disabled={testing === 'digiflazz'}
-                          className="px-4 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                          {testing === 'digiflazz' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
-                          Uji
-                        </button>
+                        <>
+                          <button
+                            onClick={handleTestDigiflazz}
+                            disabled={testing === 'digiflazz'}
+                            className="px-4 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            {testing === 'digiflazz' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                            Uji
+                          </button>
+                          <button
+                            onClick={handleCheckDigiflazzRaw}
+                            disabled={rawLoading}
+                            title="Periksa katalog mentah langsung dari API Digiflazz"
+                            className="px-3.5 py-2.5 rounded-lg border border-outline-variant bg-surface-container-low text-on-surface text-sm font-semibold hover:border-primary hover:text-primary transition-all flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            {rawLoading ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+                            Raw
+                          </button>
+                        </>
                       )}
                       {p.id === 'sprintpedia' && connected && (
                         <button
@@ -505,6 +553,52 @@ export default function OwnerApiPage() {
                     {testResult && testResult.provider === p.id && (
                       <div className={`mt-3 p-3 rounded-xl text-xs font-medium whitespace-pre-line animate-fade-in ${testResult.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
                         {testResult.msg}
+                      </div>
+                    )}
+                    {p.id === 'digiflazz' && rawDiag && (
+                      <div className={`mt-3 p-3.5 rounded-xl text-xs space-y-1.5 border animate-fade-in ${rawDiag.ok && !rawDiag.prepaid_error ? 'bg-surface-container-low border-outline-variant/40 text-on-surface' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                        {!rawDiag.ok ? (
+                          <p className="font-semibold">❌ Diagnostik Raw gagal: {rawDiag.error}</p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold">Diagnostik Katalog Raw ({rawDiag.username})</span>
+                              <button onClick={() => setRawDiag(null)} className="text-on-surface-variant hover:text-on-surface">
+                                <X size={13} />
+                              </button>
+                            </div>
+                            {rawDiag.transport && (
+                              <p className="text-on-surface-variant">
+                                Jalur: {rawDiag.transport.via === 'proxy' ? `Proxy (${rawDiag.transport.proxyHost})` : `Direct${rawDiag.transport.proxyError ? ` (proxy gagal: ${rawDiag.transport.proxyError})` : ''}`}
+                              </p>
+                            )}
+                            {rawDiag.prepaid_error ? (
+                              <p className="text-red-700 font-semibold">❌ Prepaid error: {rawDiag.prepaid_error}</p>
+                            ) : (
+                              <p>
+                                Prepaid: <strong>{rawDiag.prepaid_count}</strong> total · <strong>{rawDiag.prepaid_active_count}</strong> aktif
+                                {' | '}Pasca: <strong>{rawDiag.pasca_count}</strong> ({rawDiag.pasca_active_count} aktif)
+                              </p>
+                            )}
+                            {rawDiag.pasca_error && (
+                              <p className="text-amber-700">⚠️ Pasca: {rawDiag.pasca_error}</p>
+                            )}
+                            <p>
+                              Tersimpan di Database website: <strong>{rawDiag.db_digiflazz_count ?? 0}</strong> produk
+                              {rawDiag.db_error ? ` (DB error: ${rawDiag.db_error})` : ''}
+                            </p>
+                            {rawDiag.mapped_categories && Object.keys(rawDiag.mapped_categories).length > 0 && (
+                              <p className="text-on-surface-variant">
+                                Kategori aktif di website: {Object.entries(rawDiag.mapped_categories).map(([k, v]) => `${k}: ${v}`).join(' · ')}
+                              </p>
+                            )}
+                            {(rawDiag.prepaid_count ?? 0) > 0 && !(rawDiag.mapped_categories?.Game) && (
+                              <p className="text-amber-700 font-medium">
+                                Info: Akun Digiflazz ini belum mengaktifkan produk kategori Games (Top Up Game = 0).
+                              </p>
+                            )}
+                          </>
+                        )}
                       </div>
                     )}
                   </>

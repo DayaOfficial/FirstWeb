@@ -1,12 +1,18 @@
 import { NextResponse } from 'next/server';
 import { requireOwner } from '@/lib/auth-guard';
 import { getDigiflazz } from '@/lib/server-config';
-import { fetchPriceListRaw } from '@/lib/providers/digiflazz';
+import { createServiceClient } from '@/lib/supabase/server';
+import { fetchPriceListWithMeta, type DigiflazzPriceListResult } from '@/lib/providers/digiflazz';
+import { mapDigiflazzCategory } from '@/lib/digiflazz-sync';
+
+export const maxDuration = 45;
+export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/owner/digiflazz/raw
  *
- * Diagnostik: menampilkan jumlah raw produk yang dikembalikan API Digiflazz (khusus owner).
+ * Diagnostik: menampilkan jumlah raw produk yang dikembalikan API Digiflazz
+ * beserta rincian error, transport proxy/direct, pemetaan kategori, dan total di DB.
  */
 export async function GET() {
   const auth = await requireOwner();
@@ -17,50 +23,86 @@ export async function GET() {
     return NextResponse.json({ error: 'Konfigurasi Digiflazz belum ada. Isi di Koneksi & API.' }, { status: 400 });
   }
 
-  let pre: Record<string, unknown> = {};
-  let pas: Record<string, unknown> = {};
-
+  let preRes: DigiflazzPriceListResult | null = null;
+  let preErr: string | null = null;
   try {
-    pre = await fetchPriceListRaw('prepaid');
+    preRes = await fetchPriceListWithMeta('prepaid');
+    if (preRes.error) preErr = preRes.error;
   } catch (e: unknown) {
-    pre = { error: e instanceof Error ? e.message : 'Gagal fetch prepaid' };
+    preErr = e instanceof Error ? e.message : 'Gagal fetch prepaid';
   }
 
+  let pasRes: DigiflazzPriceListResult | null = null;
+  let pasErr: string | null = null;
   try {
-    pas = await fetchPriceListRaw('pasca');
+    pasRes = await fetchPriceListWithMeta('pasca');
+    if (pasRes.error) pasErr = pasRes.error;
   } catch (e: unknown) {
-    pas = { error: e instanceof Error ? e.message : 'Gagal fetch pasca' };
+    pasErr = e instanceof Error ? e.message : 'Gagal fetch pasca';
   }
 
-  const prepaidData = Array.isArray((pre as Record<string, unknown>)?.data) ? (pre as Record<string, unknown[]>).data : [];
-  const pascaData = Array.isArray((pas as Record<string, unknown>)?.data) ? (pas as Record<string, unknown[]>).data : [];
+  const prepaidData = preRes?.items ?? [];
+  const pascaData = pasRes?.items ?? [];
 
-  // Group prepaid by category
   const categoryCount: Record<string, number> = {};
-  for (const item of prepaidData as Record<string, string>[]) {
+  const mappedCategories: Record<string, number> = {};
+  let prepaidActiveCount = 0;
+
+  for (const item of prepaidData) {
     const cat = item.category || 'unknown';
     categoryCount[cat] = (categoryCount[cat] || 0) + 1;
+    if (item.seller_product_status && item.buyer_product_status) {
+      prepaidActiveCount++;
+      const mapped = mapDigiflazzCategory(cat);
+      mappedCategories[mapped] = (mappedCategories[mapped] || 0) + 1;
+    }
   }
 
-  // Group pasca by category
   const pascaCategoryCount: Record<string, number> = {};
-  for (const item of pascaData as Record<string, string>[]) {
+  let pascaActiveCount = 0;
+  for (const item of pascaData) {
     const cat = item.category || 'unknown';
     pascaCategoryCount[cat] = (pascaCategoryCount[cat] || 0) + 1;
+    if (item.seller_product_status) {
+      pascaActiveCount++;
+      const mapped = mapDigiflazzCategory(cat) || 'Tagihan';
+      mappedCategories[mapped] = (mappedCategories[mapped] || 0) + 1;
+    }
   }
+
+  // Hitung produk Digiflazz yang benar-benar tersimpan di DB
+  const sb = createServiceClient();
+  const { count: dbCount, error: dbError } = await sb
+    .from('products')
+    .select('*', { count: 'exact', head: true })
+    .eq('module', 'digiflazz');
 
   return NextResponse.json({
     username: cfg.username,
     prepaid_count: prepaidData.length,
+    prepaid_active_count: prepaidActiveCount,
     pasca_count: pascaData.length,
+    pasca_active_count: pascaActiveCount,
     prepaid_categories: categoryCount,
     pasca_categories: pascaCategoryCount,
-    prepaid_message: (pre as Record<string, unknown>).message || ((pre as Record<string, any>)?.data?.message ?? null),
-    pasca_message: (pas as Record<string, unknown>).message || ((pas as Record<string, any>)?.data?.message ?? null),
-    sample_prepaid: (prepaidData as unknown[]).slice(0, 5),
-    sample_pasca: (pascaData as unknown[]).slice(0, 5),
-    hint: prepaidData.length < 20
-      ? 'Jumlah produk kecil. Aktifkan lebih banyak produk di dashboard Digiflazz (Atur Harga), lalu sinkron ulang.'
-      : undefined,
+    mapped_categories: mappedCategories,
+    prepaid_rc: preRes?.rc ?? null,
+    pasca_rc: pasRes?.rc ?? null,
+    prepaid_message: preRes?.message || preErr || null,
+    pasca_message: pasRes?.message || pasErr || null,
+    prepaid_error: preErr,
+    pasca_error: pasErr,
+    transport: preRes?.transport ?? null,
+    tried_keys: preRes?.triedKeys ?? [],
+    db_digiflazz_count: dbCount ?? 0,
+    db_error: dbError?.message ?? null,
+    sample_prepaid: prepaidData.slice(0, 5),
+    sample_pasca: pascaData.slice(0, 5),
+    hint:
+      preErr
+        ? preErr
+        : prepaidData.length < 20
+          ? 'Jumlah produk kecil. Aktifkan lebih banyak produk di dashboard Digiflazz (Atur Harga), lalu sinkron ulang.'
+          : undefined,
   });
 }

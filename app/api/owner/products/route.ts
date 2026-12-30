@@ -132,7 +132,6 @@ export async function PUT(req: Request) {
       is_active: formData.get('is_active') !== 'false',
       game_name: formData.get('game_name') as string || null,
       currency_label: formData.get('currency_label') as string || null,
-      updated_at: new Date().toISOString(),
     };
 
     if (file && file.size > 0) {

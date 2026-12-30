@@ -68,15 +68,42 @@ export default function OwnerTopUpGamePage() {
     setSyncMsg('');
     try {
       const res = await fetch('/api/owner/products/sync-digiflazz', { method: 'POST' });
-      const data = await res.json();
-      if (res.ok) {
-        setSyncMsg(`✅ Sinkronisasi berhasil! ${data.inserted || 0} produk baru, ${data.updated || 0} diperbarui.`);
+      const text = await res.text();
+      let data: Record<string, any> | null = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!data) {
+        setSyncMsg(`❌ Server mengembalikan respons tidak valid (HTTP ${res.status}). Coba lagi beberapa saat.`);
+      } else if (res.ok) {
+        const gameCount = Number(data.counts_by_category?.Game) || 0;
+        const breakdownEntries = Object.entries((data.counts_by_category || {}) as Record<string, number>)
+          .filter(([, count]) => count > 0)
+          .map(([cat, count]) => `${cat}: ${count}`);
+        const breakdownStr = breakdownEntries.length > 0 ? ` (${breakdownEntries.join(', ')})` : '';
+
+        if (data.errors > 0) {
+          setSyncMsg(
+            `⚠️ Sinkronisasi selesai dengan error DB: ${data.inserted || 0} baru, ${data.updated || 0} diperbarui, ${data.errors} batch gagal (${data.error_detail || 'Error DB'}).`
+          );
+        } else if (gameCount === 0) {
+          setSyncMsg(
+            `⚠️ Sinkronisasi berhasil (${data.inserted || 0} baru, ${data.updated || 0} diperbarui${breakdownStr}), tetapi belum ada produk kategori Games yang aktif di akun Digiflazz Anda.`
+          );
+        } else {
+          setSyncMsg(
+            `✅ Sinkronisasi berhasil! ${data.inserted || 0} produk baru, ${data.updated || 0} diperbarui · Game: ${gameCount}${breakdownStr}.`
+          );
+        }
         await loadGames();
       } else {
-        setSyncMsg(`❌ Gagal: ${data.error || 'Unknown error'}`);
+        setSyncMsg(`❌ Gagal: ${data.error || `HTTP ${res.status}`}`);
       }
-    } catch {
-      setSyncMsg('❌ Terjadi kesalahan jaringan.');
+    } catch (err: unknown) {
+      setSyncMsg(`❌ Terjadi kesalahan jaringan${err instanceof Error ? `: ${err.message}` : '.'}`);
     }
     setSyncing(false);
   };
@@ -208,7 +235,11 @@ export default function OwnerTopUpGamePage() {
       {/* Sync message */}
       {syncMsg && (
         <div className={cn('p-4 rounded-xl border text-sm animate-fade-in',
-          syncMsg.startsWith('✅') ? 'bg-green-50 border-green-200 text-green-800' : 'bg-red-50 border-red-200 text-red-800')}>
+          syncMsg.startsWith('✅')
+            ? 'bg-green-50 border-green-200 text-green-800'
+            : syncMsg.startsWith('⚠️')
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : 'bg-red-50 border-red-200 text-red-800')}>
           {syncMsg}
         </div>
       )}

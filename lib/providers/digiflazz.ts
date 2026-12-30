@@ -217,54 +217,140 @@ export async function fetchDigiflazzBalance(
   };
 }
 
+export interface DigiflazzPriceListResult {
+  items: DigiflazzProduct[];
+  raw: Record<string, unknown>;
+  rc?: string;
+  message?: string;
+  error?: string;
+  keyLabel?: string;
+  triedKeys: string[];
+  transport?: DigiflazzFetchMeta;
+}
+
 /**
- * Ambil raw response price-list Digiflazz dengan fallback otomatis across read keys.
+ * Ambil daftar harga Digiflazz beserta metadata transport, key, dan error API asli.
  */
-export async function fetchPriceListRaw(cmd: 'prepaid' | 'pasca' = 'prepaid'): Promise<Record<string, unknown>> {
+export async function fetchPriceListWithMeta(
+  cmd: 'prepaid' | 'pasca' = 'prepaid',
+): Promise<DigiflazzPriceListResult> {
   const cfg = await getDigiflazz();
   if (!cfg.username || cfg.readKeyEntries.length === 0) {
     throw new Error('Konfigurasi Digiflazz belum ada. Simpan di halaman Koneksi & API.');
   }
 
   let lastResponse: Record<string, unknown> = {};
+  let lastMeta: DigiflazzFetchMeta | undefined;
   let proxyFailedInCall = false;
+  let firstProxyError: string | undefined;
+  let lastTransportError: string | undefined;
+  const triedKeys: string[] = [];
 
   for (const entry of cfg.readKeyEntries) {
+    triedKeys.push(`${entry.label}: ${maskKeyPreview(entry.key)}`);
     const sign = crypto
       .createHash('md5')
       .update(cfg.username + entry.key + 'pricelist')
       .digest('hex');
 
-    const json = (await fetchJson(
-      `${BASE}/price-list`,
-      {
-        cmd,
-        username: cfg.username,
-        sign,
-      },
-      {
-        skipProxy: proxyFailedInCall,
-        onMeta: (m) => {
-          if (m.proxyError) proxyFailedInCall = true;
+    try {
+      let attemptMeta: DigiflazzFetchMeta | undefined;
+      const json = (await fetchJson(
+        `${BASE}/price-list`,
+        {
+          cmd,
+          username: cfg.username,
+          sign,
         },
-      },
-    )) as Record<string, unknown>;
+        {
+          timeoutMs: 18000,
+          skipProxy: proxyFailedInCall,
+          onMeta: (m) => {
+            attemptMeta = m;
+            if (!proxyFailedInCall) {
+              lastMeta = m;
+              if (m.proxyError) {
+                proxyFailedInCall = true;
+                firstProxyError = m.proxyError;
+              }
+            }
+          },
+        },
+      )) as Record<string, unknown>;
 
-    lastResponse = json;
-    if (Array.isArray(json?.data)) {
-      return json;
-    }
+      const effectiveAttemptMeta: DigiflazzFetchMeta | undefined = attemptMeta
+        ? { ...attemptMeta, ...(firstProxyError ? { proxyError: firstProxyError } : {}) }
+        : lastMeta;
 
-    const d = (json?.data && typeof json.data === 'object' ? json.data : null) as Record<string, unknown> | null;
-    const rc = d?.rc !== undefined && d?.rc !== null ? String(d.rc) : '';
-    const msg = String(d?.message ?? json?.message ?? '');
-    if (isDigiflazzKeyError(rc, msg)) {
-      continue;
+      lastResponse = json;
+      if (Array.isArray(json?.data)) {
+        return {
+          items: json.data as DigiflazzProduct[],
+          raw: json,
+          rc: '00',
+          keyLabel: entry.label,
+          triedKeys,
+          transport: effectiveAttemptMeta,
+        };
+      }
+
+      const d = (json?.data && typeof json.data === 'object' ? json.data : null) as Record<string, unknown> | null;
+      const rc = d?.rc !== undefined && d?.rc !== null ? String(d.rc).trim() : '';
+      const msg = String(d?.message ?? json?.message ?? '').trim();
+
+      // Jangan spam key lain lewat IP direct yang tidak di-whitelist saat proxy baru saja gagal
+      const isIpMismatch = rc === '45' || msg.toLowerCase().includes('ip tidak');
+      if (isDigiflazzKeyError(rc, msg) && !(effectiveAttemptMeta?.via === 'direct' && isIpMismatch)) {
+        continue;
+      }
+      break;
+    } catch (err: unknown) {
+      lastTransportError = err instanceof Error ? err.message : 'Gagal menghubungi API Digiflazz';
+      break;
     }
-    break;
   }
 
-  return lastResponse;
+  const effectiveMeta: DigiflazzFetchMeta | undefined = lastMeta
+    ? { ...lastMeta, ...(firstProxyError ? { proxyError: firstProxyError } : {}) }
+    : undefined;
+
+  const d = (lastResponse?.data && typeof lastResponse.data === 'object' ? lastResponse.data : null) as Record<string, unknown> | null;
+  const rc = d?.rc !== undefined && d?.rc !== null ? String(d.rc).trim() : '';
+  const msg = String(d?.message ?? lastResponse?.message ?? '').trim();
+
+  let errorMsg: string;
+  if (lastTransportError) {
+    errorMsg = firstProxyError
+      ? `Proxy (${lastMeta?.proxyHost || 'proxy'}) gagal (${firstProxyError}), dan koneksi direct gagal: ${lastTransportError}`
+      : lastTransportError;
+  } else if (firstProxyError && (rc === '45' || msg.toLowerCase().includes('ip tidak'))) {
+    errorMsg = `Proxy (${lastMeta?.proxyHost || 'proxy'}) gagal (${firstProxyError}), lalu fallback direct ditolak Digiflazz (rc: ${rc || '45'}): ${msg || 'IP server tidak di-whitelist'}`;
+  } else if (rc || msg) {
+    errorMsg = `Digiflazz menolak permintaan${rc ? ` (rc: ${rc})` : ''}: ${msg || 'Respons tidak berisi daftar produk'}`;
+  } else {
+    errorMsg = 'Respons Digiflazz tidak berisi daftar produk yang valid.';
+  }
+
+  return {
+    items: [],
+    raw: lastResponse,
+    rc: rc || undefined,
+    message: msg || undefined,
+    error: errorMsg,
+    triedKeys,
+    transport: effectiveMeta,
+  };
+}
+
+/**
+ * Ambil raw response price-list Digiflazz dengan fallback otomatis across read keys.
+ */
+export async function fetchPriceListRaw(cmd: 'prepaid' | 'pasca' = 'prepaid'): Promise<Record<string, unknown>> {
+  const res = await fetchPriceListWithMeta(cmd);
+  if (Object.keys(res.raw).length > 0) {
+    return res.raw;
+  }
+  throw new Error(res.error || 'Gagal mengambil data Digiflazz');
 }
 
 /**
@@ -273,9 +359,11 @@ export async function fetchPriceListRaw(cmd: 'prepaid' | 'pasca' = 'prepaid'): P
  * Sign: md5(username + apiKey + "pricelist")
  */
 export async function fetchPriceList(cmd: 'prepaid' | 'pasca' = 'prepaid'): Promise<DigiflazzProduct[]> {
-  const json = await fetchPriceListRaw(cmd);
-  // Guard: wajib array — mencegah "e is not iterable"
-  return Array.isArray(json?.data) ? (json.data as DigiflazzProduct[]) : [];
+  const res = await fetchPriceListWithMeta(cmd);
+  if (res.error) {
+    throw new Error(res.error);
+  }
+  return res.items;
 }
 
 /**

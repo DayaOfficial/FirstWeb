@@ -29,11 +29,20 @@ interface Product {
   category: string;
   price_modal: number;
   price_sell: number;
-  markup_type: string;
-  markup_value: number;
+  profit_type?: string | null;
+  profit_value?: number | null;
+  markup_type?: string | null;
+  markup_value?: number | null;
   is_active: boolean;
   image_url: string | null;
-  buyer_sku_code: string;
+  provider_code?: string | null;
+}
+
+function formatCategorySummary(counts?: Record<string, number>) {
+  if (!counts) return '';
+  const entries = Object.entries(counts).filter(([, n]) => n > 0);
+  if (entries.length === 0) return '';
+  return ` (${entries.map(([k, n]) => `${k}: ${n}`).join(', ')})`;
 }
 
 export function ApiProductManager({ categories, title }: { categories: string[]; title: string }) {
@@ -56,9 +65,12 @@ export function ApiProductManager({ categories, title }: { categories: string[];
   const [uploadingBrand, setUploadingBrand] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const { data } = await sb.from('products').select('*')
+    const { data, error } = await sb.from('products').select('*')
       .eq('module', 'digiflazz').in('category', categories)
       .order('brand').order('price_modal');
+    if (error) {
+      setSyncResult(`❌ Gagal memuat produk dari database: ${error.message}`);
+    }
     setRows((data as Product[]) || []);
   }, [categories]);
 
@@ -84,31 +96,44 @@ export function ApiProductManager({ categories, title }: { categories: string[];
     setSavingMarkup(true);
     try {
       // Simpan ke settings
-      await sb.from('settings').upsert(
+      const { error: err1 } = await sb.from('settings').upsert(
         { key: 'digiflazz_markup_percent', value: String(val) },
         { onConflict: 'key' }
       );
-      await sb.from('settings').upsert(
+      if (err1) throw err1;
+      const { error: err2 } = await sb.from('settings').upsert(
         { key: 'digiflazz_markup_type', value: 'percent' },
         { onConflict: 'key' }
       );
+      if (err2) throw err2;
       setMarkupPercent(val);
 
-      // Apply ke semua produk di halaman ini
-      for (const r of rows) {
-        const newSell = calcSell(r.price_modal, val);
-        await sb.from('products').update({
-          price_sell: newSell,
-          markup_type: 'percent',
-          markup_value: val,
-        }).eq('id', r.id);
+      // Apply ke semua produk di halaman ini dalam batch paralel
+      let updateErrMsg: string | null = null;
+      for (let i = 0; i < rows.length; i += 25) {
+        const batch = rows.slice(i, i + 25);
+        await Promise.all(
+          batch.map(async (r) => {
+            const newSell = calcSell(r.price_modal, val);
+            const { error } = await sb.from('products').update({
+              price_sell: newSell,
+              profit_type: 'percent',
+              profit_value: val,
+            }).eq('id', r.id);
+            if (error && !updateErrMsg) updateErrMsg = error.message;
+          })
+        );
       }
 
-      setMarkupSaved(true);
-      setTimeout(() => setMarkupSaved(false), 3000);
+      if (updateErrMsg) {
+        alert(`Sebagian harga gagal diperbarui: ${updateErrMsg}`);
+      } else {
+        setMarkupSaved(true);
+        setTimeout(() => setMarkupSaved(false), 3000);
+      }
       await load();
-    } catch {
-      alert('Gagal menyimpan markup');
+    } catch (err: unknown) {
+      alert(`Gagal menyimpan markup: ${err instanceof Error ? err.message : 'Error tidak diketahui'}`);
     }
     setSavingMarkup(false);
   }
@@ -118,29 +143,53 @@ export function ApiProductManager({ categories, title }: { categories: string[];
     setSyncResult(null);
     try {
       const res = await fetch('/api/owner/products/sync-digiflazz', { method: 'POST' });
-      const data = await res.json();
-      if (res.ok) {
-        setSyncResult(`✅ ${data.synced} produk disinkronkan`);
+      const text = await res.text();
+      let data: Record<string, any> | null = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!data) {
+        setSyncResult(`❌ Server mengembalikan respons tidak valid (HTTP ${res.status}). Coba lagi beberapa saat.`);
+      } else if (res.ok) {
+        const catTotal = categories.reduce((sum, cat) => sum + (Number(data!.counts_by_category?.[cat]) || 0), 0);
+        const breakdown = formatCategorySummary(data.counts_by_category);
+        if (data.errors > 0) {
+          setSyncResult(
+            `⚠️ Tersinkron sebagian (${data.synced} produk${breakdown}), namun ${data.errors} batch gagal: ${data.error_detail || 'Error database'}`
+          );
+        } else if (catTotal === 0 && Number(data.synced) > 0) {
+          setSyncResult(
+            `⚠️ Sinkronisasi selesai (${data.synced} produk masuk${breakdown}), namun ${title} bernilai 0 di akun Digiflazz Anda.`
+          );
+        } else {
+          setSyncResult(`✅ ${data.synced} produk disinkronkan (${title}: ${catTotal}${breakdown})`);
+        }
       } else {
-        setSyncResult(`❌ ${data.error}`);
+        setSyncResult(`❌ ${data.error || `HTTP ${res.status}`}`);
       }
       await load();
-    } catch {
-      setSyncResult('❌ Gagal sinkronkan');
+    } catch (err: unknown) {
+      setSyncResult(`❌ Gagal sinkronkan${err instanceof Error ? `: ${err.message}` : ''}`);
     }
     setBusy(false);
-    setTimeout(() => setSyncResult(null), 4000);
   }
 
-  async function patch(id: string, p: Partial<Product>) {
-    await sb.from('products').update(p).eq('id', id);
+  async function patch(id: string, p: Record<string, unknown>) {
+    const { error } = await sb.from('products').update(p).eq('id', id);
+    if (error) {
+      setSyncResult(`❌ Gagal memperbarui produk: ${error.message}`);
+    }
     load();
   }
 
   async function onMarkup(r: Product, val: number) {
+    if (!Number.isFinite(val) || val < 0) return;
     await patch(r.id, {
-      markup_type: 'percent',
-      markup_value: val,
+      profit_type: 'percent',
+      profit_value: val,
       price_sell: calcSell(r.price_modal, val),
     });
   }
@@ -193,7 +242,13 @@ export function ApiProductManager({ categories, title }: { categories: string[];
       </div>
 
       {syncResult && (
-        <div className={`text-sm px-4 py-2.5 rounded-xl animate-fade-in ${syncResult.startsWith('✅') ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+        <div className={`text-sm px-4 py-2.5 rounded-xl animate-fade-in ${
+          syncResult.startsWith('✅')
+            ? 'bg-green-50 text-green-700 border border-green-200'
+            : syncResult.startsWith('⚠️')
+              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+              : 'bg-red-50 text-red-700 border border-red-200'
+        }`}>
           {syncResult}
         </div>
       )}
@@ -314,8 +369,9 @@ export function ApiProductManager({ categories, title }: { categories: string[];
                       </span>
                       <div className="sm:col-span-2 flex items-center gap-1">
                         <input
+                          key={`${r.id}-${r.price_sell}-${r.profit_value ?? r.markup_value ?? ''}`}
                           type="number"
-                          defaultValue={r.markup_value}
+                          defaultValue={r.profit_value ?? r.markup_value ?? markupPercent}
                           onBlur={e => onMarkup(r, Number(e.target.value))}
                           className="w-20 px-2 py-1.5 rounded-lg bg-surface-container-high border border-outline-variant/30 text-sm text-on-surface outline-none focus:border-primary transition-colors"
                         />

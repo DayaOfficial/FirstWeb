@@ -79,7 +79,7 @@ export async function PUT(req: Request) {
 
     // Single denom update
     if (body.id) {
-      const updateData: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      const updateData: Record<string, unknown> = {};
       if (body.price_sell !== undefined) {
         const ps = Number(body.price_sell);
         if (!Number.isFinite(ps) || ps <= 0) {
@@ -108,7 +108,7 @@ export async function PUT(req: Request) {
       if (body.action === 'activate_all') {
         const { error } = await service
           .from('products')
-          .update({ is_active: true, updated_at: new Date().toISOString() })
+          .update({ is_active: true })
           .eq('module', 'digiflazz')
           .eq('game_name', body.game_name);
 
@@ -119,7 +119,7 @@ export async function PUT(req: Request) {
       if (body.action === 'deactivate_all') {
         const { error } = await service
           .from('products')
-          .update({ is_active: false, updated_at: new Date().toISOString() })
+          .update({ is_active: false })
           .eq('module', 'digiflazz')
           .eq('game_name', body.game_name);
 
@@ -129,22 +129,28 @@ export async function PUT(req: Request) {
 
       if (body.action === 'set_markup' && body.markup_value !== undefined) {
         // Apply markup to all denoms in this game
-        const { data: denoms } = await service
+        const { data: denoms, error: denomErr } = await service
           .from('products')
           .select('id, price_modal')
           .eq('module', 'digiflazz')
           .eq('game_name', body.game_name);
 
-        if (denoms) {
-          for (const d of denoms) {
-            const newPrice = body.markup_type === 'percent'
-              ? Math.ceil(Number(d.price_modal) * (1 + Number(body.markup_value) / 100))
-              : Math.ceil(Number(d.price_modal) + Number(body.markup_value));
+        if (denomErr) return NextResponse.json({ error: denomErr.message }, { status: 500 });
 
-            await service.from('products')
-              .update({ price_sell: newPrice, markup_type: body.markup_type, markup_value: body.markup_value, updated_at: new Date().toISOString() })
-              .eq('id', d.id);
-          }
+        const profitType = body.markup_type === 'percent' ? 'percent' : 'fixed';
+        const profitValue = Number(body.markup_value);
+        if (denoms) {
+          await Promise.all(
+            (denoms as { id: string; price_modal: number | string }[]).map((d) => {
+              const newPrice = body.markup_type === 'percent'
+                ? Math.ceil(Number(d.price_modal) * (1 + profitValue / 100))
+                : Math.ceil(Number(d.price_modal) + profitValue);
+
+              return service.from('products')
+                .update({ price_sell: newPrice, profit_type: profitType, profit_value: profitValue })
+                .eq('id', d.id);
+            })
+          );
         }
         return NextResponse.json({ success: true });
       }
@@ -193,7 +199,7 @@ export async function POST(req: Request) {
 
     // Update all products with this game_name
     await service.from('products')
-      .update({ image_url: publicUrl, updated_at: new Date().toISOString() })
+      .update({ image_url: publicUrl })
       .eq('module', 'digiflazz')
       .eq('game_name', gameName);
 

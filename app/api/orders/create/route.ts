@@ -131,7 +131,7 @@ export async function POST(req: Request) {
   else if (typeof product_id === 'string' && UUID_REGEX.test(product_id)) {
     const { data: product, error: prodErr } = await serviceSupabase
       .from('products')
-      .select('id, name, module, category, price_sell, provider_code, is_active, min_qty, max_qty')
+      .select('id, name, module, category, price_sell, provider_code, is_active')
       .eq('id', product_id)
       .single();
 
@@ -184,9 +184,14 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'Nomor tujuan wajib diisi' }, { status: 400 });
       }
     } else if (module === 'sprintpedia') {
+      const { data: smmLimits } = await serviceSupabase
+        .from('products')
+        .select('min_qty, max_qty')
+        .eq('id', product.id)
+        .maybeSingle();
       const qty = Math.floor(Number(rawQuantity) || 0);
-      const minQty = Number(product.min_qty) || 10;
-      const maxQty = Number(product.max_qty) || 100000;
+      const minQty = Number(smmLimits?.min_qty) || 10;
+      const maxQty = Number(smmLimits?.max_qty) || 100000;
       if (!Number.isFinite(qty) || qty < minQty || qty > maxQty) {
         return NextResponse.json({ error: `Jumlah harus antara ${minQty} - ${maxQty}` }, { status: 400 });
       }

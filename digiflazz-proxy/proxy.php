@@ -114,7 +114,7 @@ curl_setopt_array($ch, [
     CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_CONNECTTIMEOUT => 5,
-    CURLOPT_TIMEOUT => 12,
+    CURLOPT_TIMEOUT => 20,
     CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
 ]);
 

@@ -107,16 +107,30 @@ export default function OwnerProdukPage() {
     await saveDgMarkup();
     try {
       const res = await fetch('/api/owner/products/sync-digiflazz', { method: 'POST' });
-      const d = await res.json();
-      if (res.ok) {
-        setDgSyncMsg(`✅ ${d.synced} produk disinkronkan!`);
+      const text = await res.text();
+      let d: Record<string, any> | null = null;
+      try {
+        d = text ? JSON.parse(text) : null;
+      } catch {
+        d = null;
+      }
+
+      if (!d) {
+        setDgSyncMsg(`❌ Server mengembalikan respons tidak valid (HTTP ${res.status})`);
+      } else if (res.ok) {
+        if (d.errors > 0) {
+          setDgSyncMsg(`⚠️ ${d.synced} produk disinkronkan, ${d.errors} batch gagal (${d.error_detail || 'Error DB'})`);
+        } else {
+          setDgSyncMsg(`✅ ${d.synced} produk disinkronkan! (${d.inserted || 0} baru, ${d.updated || 0} diperbarui)`);
+        }
         loadProducts();
       } else {
-        setDgSyncMsg(`❌ ${d.error}`);
+        setDgSyncMsg(`❌ ${d.error || `HTTP ${res.status}`}`);
       }
-    } catch { setDgSyncMsg('❌ Gagal sinkronkan'); }
+    } catch (err: unknown) {
+      setDgSyncMsg(`❌ Gagal sinkronkan${err instanceof Error ? `: ${err.message}` : ''}`);
+    }
     setDgSyncing(false);
-    setTimeout(() => setDgSyncMsg(''), 5000);
   }
 
   const resetForm = () => {
