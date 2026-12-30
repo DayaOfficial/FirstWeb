@@ -9,7 +9,7 @@
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
-import { isDigiflazzKeyError } from '@/lib/providers/digiflazz';
+import { isDigiflazzKeyError, normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 
 const BASE = 'https://api.digiflazz.com/v1';
 
@@ -57,7 +57,7 @@ export async function processDigiflazz(orderId: string): Promise<{
 
   // 2. Ambil buyer_sku_code dari meta atau product
   const meta = (order.meta || {}) as Record<string, any>;
-  let buyerSkuCode = meta.buyer_sku_code || '';
+  let buyerSkuCode = normalizeDigiflazzSku(meta.buyer_sku_code);
 
   if (!buyerSkuCode && order.product_id) {
     const { data: prod } = await sb
@@ -65,7 +65,7 @@ export async function processDigiflazz(orderId: string): Promise<{
       .select('provider_code')
       .eq('id', order.product_id)
       .single();
-    buyerSkuCode = prod?.provider_code || '';
+    buyerSkuCode = normalizeDigiflazzSku(prod?.provider_code);
   }
 
   if (!buyerSkuCode) {

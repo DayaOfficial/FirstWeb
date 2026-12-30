@@ -3,6 +3,13 @@ import { getDigiflazz, fetchJson, getServerOutboundIp, getProxyOutboundIp, type 
 
 const BASE = 'https://api.digiflazz.com/v1';
 
+/**
+ * Hilangkan prefix namespace DB (`df:`) agar kode SKU asli siap dikirim ke API Digiflazz.
+ */
+export function normalizeDigiflazzSku(code?: string | null): string {
+  return String(code || '').replace(/^df:/i, '').trim();
+}
+
 export function isDigiflazzKeyError(rc?: string | null, message?: string | null): boolean {
   const rcStr = String(rc || '').trim();
   const msgLower = String(message || '').toLowerCase();
@@ -226,7 +233,11 @@ export interface DigiflazzPriceListResult {
   keyLabel?: string;
   triedKeys: string[];
   transport?: DigiflazzFetchMeta;
+  fromCache?: boolean;
 }
+
+const PRICE_LIST_CACHE_TTL_MS = 90_000;
+const priceListCache = new Map<string, { expiresAt: number; result: DigiflazzPriceListResult }>();
 
 /**
  * Ambil daftar harga Digiflazz beserta metadata transport, key, dan error API asli.
@@ -237,6 +248,12 @@ export async function fetchPriceListWithMeta(
   const cfg = await getDigiflazz();
   if (!cfg.username || cfg.readKeyEntries.length === 0) {
     throw new Error('Konfigurasi Digiflazz belum ada. Simpan di halaman Koneksi & API.');
+  }
+
+  const cacheKey = `${cfg.username}:${cmd}`;
+  const cached = priceListCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ...cached.result, fromCache: true };
   }
 
   let lastResponse: Record<string, unknown> = {};
@@ -284,7 +301,7 @@ export async function fetchPriceListWithMeta(
 
       lastResponse = json;
       if (Array.isArray(json?.data)) {
-        return {
+        const okResult: DigiflazzPriceListResult = {
           items: json.data as DigiflazzProduct[],
           raw: json,
           rc: '00',
@@ -292,11 +309,23 @@ export async function fetchPriceListWithMeta(
           triedKeys,
           transport: effectiveAttemptMeta,
         };
+        if (okResult.items.length > 0) {
+          priceListCache.set(cacheKey, {
+            expiresAt: Date.now() + PRICE_LIST_CACHE_TTL_MS,
+            result: okResult,
+          });
+        }
+        return okResult;
       }
 
       const d = (json?.data && typeof json.data === 'object' ? json.data : null) as Record<string, unknown> | null;
       const rc = d?.rc !== undefined && d?.rc !== null ? String(d.rc).trim() : '';
       const msg = String(d?.message ?? json?.message ?? '').trim();
+
+      // Rate limit (rc: 83) tidak akan membaik dengan ganti key — langsung stop agar limit tidak bertambah
+      if (rc === '83') {
+        break;
+      }
 
       // Jangan spam key lain lewat IP direct yang tidak di-whitelist saat proxy baru saja gagal
       const isIpMismatch = rc === '45' || msg.toLowerCase().includes('ip tidak');
@@ -325,6 +354,8 @@ export async function fetchPriceListWithMeta(
       : lastTransportError;
   } else if (firstProxyError && (rc === '45' || msg.toLowerCase().includes('ip tidak'))) {
     errorMsg = `Proxy (${lastMeta?.proxyHost || 'proxy'}) gagal (${firstProxyError}), lalu fallback direct ditolak Digiflazz (rc: ${rc || '45'}): ${msg || 'IP server tidak di-whitelist'}`;
+  } else if (rc === '83') {
+    errorMsg = `Digiflazz membatasi pengecekan harga (rc: 83): ${msg || 'Limitasi pengecekan pricelist'}. Tunggu 2–5 menit lalu klik Sinkronkan 1 kali saja (1 klik menyinkronkan semua kategori sekaligus).`;
   } else if (rc || msg) {
     errorMsg = `Digiflazz menolak permintaan${rc ? ` (rc: ${rc})` : ''}: ${msg || 'Respons tidak berisi daftar produk'}`;
   } else {

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, getSettings, fetchJson } from '@/lib/server-config';
-import { isDigiflazzKeyError } from '@/lib/providers/digiflazz';
+import { isDigiflazzKeyError, normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 import { timingSafeStringEqual } from '@/lib/auth-guard';
 import { NextResponse } from 'next/server';
 
@@ -76,7 +76,7 @@ export async function POST(req: Request) {
   // Jika secret belum dikonfigurasi, verifikasi ulang langsung ke Digiflazz API agar tidak bisa dipalsukan
   if (!digiflazz_webhook_secret) {
     const cfg = await getDigiflazz();
-    const buyerSkuCode = meta.buyer_sku_code || '';
+    const buyerSkuCode = normalizeDigiflazzSku(meta.buyer_sku_code);
     const customerNo = meta.customer_no || '';
     if (!cfg.username || !cfg.transactionKeys.length || !buyerSkuCode || !customerNo) {
       return NextResponse.json({ error: 'Webhook secret belum dikonfigurasi' }, { status: 503 });

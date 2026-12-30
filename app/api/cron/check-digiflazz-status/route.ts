@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createServiceClient } from '@/lib/supabase/server';
 import { getDigiflazz, fetchJson } from '@/lib/server-config';
-import { isDigiflazzKeyError } from '@/lib/providers/digiflazz';
+import { isDigiflazzKeyError, normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 import { isCronAuthorized } from '@/lib/auth-guard';
 
 export const maxDuration = 30;
@@ -41,7 +41,7 @@ export async function GET(req: Request) {
 
   for (const order of orders) {
     const meta = (order.meta || {}) as Record<string, any>;
-    const buyerSkuCode = meta.buyer_sku_code || '';
+    const buyerSkuCode = normalizeDigiflazzSku(meta.buyer_sku_code);
     const customerNo = meta.customer_no || '';
     const refId = order.provider_ref || order.order_code;
 

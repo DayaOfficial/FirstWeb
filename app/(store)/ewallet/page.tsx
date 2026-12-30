@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 import ProductCheckoutFlow from '@/components/store/product-checkout-flow';
 
 export const metadata = { title: 'E-Wallet' };
@@ -26,7 +27,7 @@ export default async function EWalletPage() {
         name: p.name,
         brand: p.brand ?? '',
         price_sell: Number(p.price_sell),
-        buyer_sku_code: p.provider_code ?? '',
+        buyer_sku_code: normalizeDigiflazzSku(p.provider_code),
       }))}
       category="E-Wallet"
       showBrandFilter={true}

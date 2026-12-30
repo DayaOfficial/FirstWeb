@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/server';
-import { fetchPriceListWithMeta, type DigiflazzProduct } from '@/lib/providers/digiflazz';
+import { fetchPriceListWithMeta, normalizeDigiflazzSku, type DigiflazzProduct } from '@/lib/providers/digiflazz';
 import { getSettings, type DigiflazzFetchMeta } from '@/lib/server-config';
 
 // Mapping brand Digiflazz ke game_key di game_input_templates
@@ -265,8 +265,9 @@ export async function runDigiflazzSync(
 
   const existingMap = new Map<string, ExistingProductRow>();
   for (const r of (existing || []) as ExistingProductRow[]) {
-    if (r.provider_code && !existingMap.has(r.provider_code)) {
-      existingMap.set(r.provider_code, r);
+    const skuKey = normalizeDigiflazzSku(r.provider_code);
+    if (skuKey && !existingMap.has(skuKey)) {
+      existingMap.set(skuKey, r);
     }
   }
 
@@ -284,6 +285,9 @@ export async function runDigiflazzSync(
     if (!ex) {
       toInsert.push({
         ...row,
+        // Namespace `df:` agar tidak bentrok dengan UNIQUE constraint `products_provider_code_key`
+        // (mis. ID numerik SprintPedia `"1"`, `"100"`, `"180"`, `"185"` juga disimpan di tabel `products`).
+        provider_code: `df:${row.provider_code}`,
         is_active: true,
         profit_type: profitType,
         profit_value: safeMarkupValue,
@@ -330,8 +334,21 @@ export async function runDigiflazzSync(
     const { error } = await sb.from('products').insert(batch);
     if (error) {
       console.error('[sync-digiflazz] batch insert error:', error.message);
-      if (!firstDbError) firstDbError = error.message;
-      insertErrors++;
+      // Fallback row-by-row bila 1-2 baris bentrok constraint agar sisa produk tetap masuk
+      if (batch.length > 1 && /duplicate key|unique constraint/i.test(error.message)) {
+        for (const item of batch) {
+          const { error: rowErr } = await sb.from('products').insert(item);
+          if (rowErr) {
+            if (!firstDbError) firstDbError = rowErr.message;
+            insertErrors++;
+          } else {
+            insertedCount++;
+          }
+        }
+      } else {
+        if (!firstDbError) firstDbError = error.message;
+        insertErrors++;
+      }
     } else {
       insertedCount += batch.length;
     }

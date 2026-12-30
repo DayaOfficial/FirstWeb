@@ -5,6 +5,7 @@ import { getLiveSmmServices } from '@/lib/sprint-catalog';
 import { getProducts, getNokosProfitRp, calcNokosSellPrice } from '@/lib/smscode';
 import { generateOrderCode, MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT } from '@/lib/utils';
 import { createKiPayTransaction } from '@/lib/kipay';
+import { normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 import { NextResponse } from 'next/server';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -172,13 +173,14 @@ export async function POST(req: Request) {
       }
       quantity = 1;
     } else if (module === 'digiflazz') {
-      if (!product.provider_code) {
+      const cleanSku = normalizeDigiflazzSku(product.provider_code);
+      if (!cleanSku) {
         return NextResponse.json({ error: 'Kode SKU produk belum lengkap' }, { status: 400 });
       }
       quantity = 1;
       serverAmount = Number(product.price_sell);
       resolvedProductName = product.name;
-      meta.buyer_sku_code = product.provider_code;
+      meta.buyer_sku_code = cleanSku;
       meta.customer_no = typeof target_input === 'string' ? target_input.trim() : '';
       if (!meta.customer_no) {
         return NextResponse.json({ error: 'Nomor tujuan wajib diisi' }, { status: 400 });

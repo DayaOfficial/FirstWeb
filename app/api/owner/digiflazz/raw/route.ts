@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireOwner } from '@/lib/auth-guard';
 import { getDigiflazz } from '@/lib/server-config';
 import { createServiceClient } from '@/lib/supabase/server';
-import { fetchPriceListWithMeta, type DigiflazzPriceListResult } from '@/lib/providers/digiflazz';
+import { fetchPriceListWithMeta, isDigiflazzKeyError, type DigiflazzPriceListResult } from '@/lib/providers/digiflazz';
 import { mapDigiflazzCategory } from '@/lib/digiflazz-sync';
 
 export const maxDuration = 45;
@@ -34,11 +34,16 @@ export async function GET() {
 
   let pasRes: DigiflazzPriceListResult | null = null;
   let pasErr: string | null = null;
-  try {
-    pasRes = await fetchPriceListWithMeta('pasca');
-    if (pasRes.error) pasErr = pasRes.error;
-  } catch (e: unknown) {
-    pasErr = e instanceof Error ? e.message : 'Gagal fetch pasca';
+  const skipPasca = Boolean(preErr && (preRes?.rc === '83' || isDigiflazzKeyError(preRes?.rc, preErr)));
+  if (skipPasca) {
+    pasErr = 'Dilewati karena permintaan prepaid ditolak Digiflazz.';
+  } else {
+    try {
+      pasRes = await fetchPriceListWithMeta('pasca');
+      if (pasRes.error) pasErr = pasRes.error;
+    } catch (e: unknown) {
+      pasErr = e instanceof Error ? e.message : 'Gagal fetch pasca';
+    }
   }
 
   const prepaidData = preRes?.items ?? [];

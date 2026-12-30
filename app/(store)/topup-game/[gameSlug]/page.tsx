@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 import { notFound } from 'next/navigation';
 import GameTopUpFlow from '@/components/store/game-topup-flow';
 import Link from 'next/link';
@@ -142,7 +143,7 @@ export default async function GameDetailPage({ params }: { params: Promise<{ gam
     id: n.id,
     name: n.name,
     price_sell: Number(n.price_sell),
-    buyer_sku_code: n.provider_code || '',
+    buyer_sku_code: normalizeDigiflazzSku(n.provider_code),
   }));
 
   return (

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { normalizeDigiflazzSku } from '@/lib/providers/digiflazz';
 import ProductCheckoutFlow from '@/components/store/product-checkout-flow';
 
 export const metadata = { title: 'Token Listrik & Tagihan' };
@@ -27,7 +28,7 @@ export default async function TokenTagihanPage() {
         name: p.name,
         brand: p.brand ?? '',
         price_sell: Number(p.price_sell),
-        buyer_sku_code: p.provider_code || '',
+        buyer_sku_code: normalizeDigiflazzSku(p.provider_code),
       }))}
       category="Token & Tagihan"
       showBrandFilter={true}
